@@ -54,6 +54,10 @@ export const AuthProvider = ({ children }) => {
       "token",
       "user",
       "preferencesSkipped",
+      "learningInterests",
+      "studyGoal",
+      "studentOnboardingCompleted",
+      "onboardingStep",
       "streak",
       "lastLogin",
       "calendarTasks",
@@ -64,7 +68,7 @@ export const AuthProvider = ({ children }) => {
     });
 
     Object.keys(localStorage).forEach((key) => {
-      if (key.startsWith("course-progress-")) {
+      if (key.startsWith("course-progress-") || key.startsWith("student-onboarding:")) {
         localStorage.removeItem(key);
       }
     });
