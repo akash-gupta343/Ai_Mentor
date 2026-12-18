@@ -89,7 +89,7 @@ def test_request_models_expose_required_contract_fields():
     assert {"course", "topic", "celebrity"} <= class_fields("LessonRequest")
     assert {"preferences", "voice_id", "gender", "language", "speech_rate", "speech_pitch"} <= class_fields("LessonRequest")
     assert class_fields("SyllabusRequest") == {"course_title", "category"}
-    assert class_fields("QuizRequest") == {"lesson"}
+    assert class_fields("QuizRequest") == {"lesson","questions_count"}
 
 
 def test_quiz_response_contract_is_defined():

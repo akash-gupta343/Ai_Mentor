@@ -55,6 +55,7 @@ class ExplainCodeRequest(APIRequest):
 
 class QuizRequest(APIRequest):
     lesson: str = Field(..., min_length=1, max_length=30000)
+    question_count: int = Field(default=4, ge=1, le=10)
 
 
 class QuizQuestion(BaseModel):
