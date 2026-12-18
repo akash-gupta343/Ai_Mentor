@@ -68,6 +68,9 @@ export default function Learning() {
   const [isFlashcardStudyOpen, setIsFlashcardStudyOpen] = useState(false);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
   const [isTranscriptDrawer, setIsTranscriptDrawer] = useState(false);
+  const [isCompletingLesson, setIsCompletingLesson] = useState(false);
+  const [completionError, setCompletionError] = useState("");
+  const completingLessonRef = useRef(false);
 
   const transcriptToggleRef = useRef(null);
   const videoRef = useRef(null);
@@ -595,7 +598,7 @@ export default function Learning() {
     (course) => Number(course.courseId) === Number(courseId),
   )?.progress;
   const isCurrentLessonCompleted = currentCourseProgress?.completedLessons?.some(
-    (completedLesson) => Number(completedLesson.lessonId) === Number(currentLesson?.id),
+    (completedLesson) => String(completedLesson.lessonId) === String(currentLesson?.id),
   );
 
   // ─── Helper functions ───
@@ -625,6 +628,48 @@ export default function Learning() {
       console.error("Error saving lesson data:", error);
     }
   };
+  const handleMarkComplete = async () => {
+    const lessonId = currentLesson?.id;
+    if (!lessonId || isCurrentLessonCompleted || completingLessonRef.current) return;
+
+    completingLessonRef.current = true;
+    setIsCompletingLesson(true);
+    setCompletionError("");
+
+    try {
+      const token = localStorage.getItem("token");
+      const mod = (modules || []).find((m) => m.lessons?.some((l) => l.id === lessonId));
+      const res = await fetch("/api/users/course-progress", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          courseId: parseInt(courseId),
+          currentLesson: {
+            lessonId,
+            moduleTitle: mod?.title || "",
+          },
+          completedLesson: { lessonId },
+        }),
+      });
+
+      if (!res || !res.ok) {
+        throw new Error("Could not mark this lesson as complete. Please try again.");
+      }
+
+      const result = await res.json();
+      if (updateUser && result?.purchasedCourses) {
+        updateUser({ purchasedCourses: result.purchasedCourses });
+      }
+      toast.success("Lesson marked as complete!");
+    } catch (error) {
+      const message = error?.message || "Could not mark this lesson as complete. Please try again.";
+      setCompletionError(message);
+      toast.error(message);
+    } finally {
+      completingLessonRef.current = false;
+      setIsCompletingLesson(false);
+    }
+  };
 
   const completeLesson = async (lessonId) => {
     const courseProgress = user?.purchasedCourses?.find(
@@ -645,6 +690,7 @@ export default function Learning() {
   const handleLessonClick = (lesson) => {
     if (currentLesson?.id === lesson.id) return;
     setIsFlashcardStudyOpen(false);
+    setCompletionError("");
     setGeneratedTextContent(null);
     setAiVideoUrl(null);
     setLearningData((prev) => ({ ...prev, currentLesson: lesson }));
@@ -1114,6 +1160,16 @@ export default function Learning() {
               showFlashcards={isCurrentLessonCompleted}
               flashcardsDisabled={!generatedTextContent?.trim() || isAIVideoLoading}
               onFlashcards={() => setIsFlashcardStudyOpen(true)}
+              isCompleted={Boolean(isCurrentLessonCompleted)}
+              isCompleting={isCompletingLesson}
+              completionError={completionError}
+              onMarkComplete={handleMarkComplete}
+              nextLessonTitle={
+                currentLessonIndex >= 0 && currentLessonIndex < allLessons.length - 1
+                  ? allLessons[currentLessonIndex + 1]?.title || ""
+                  : ""
+              }
+              onBackToCourses={() => navigate("/courses")}
             />
             {isCourseCompleted && (
               <CompletedCourseFeedback
