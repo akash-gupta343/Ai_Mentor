@@ -262,8 +262,13 @@ def generate_summary(data: SummaryRequest) -> SummaryResponse:
       "key_concepts": ["Concept 1", "Concept 2"]
     }}
 
-    Provide 5 to 8 key concepts. Each key concept must be a short, distinct
-    phrase or a single sentence. Do not include any other fields.
+    Requirements:
+    - The introduction must contain a maximum of 1000 characters.
+    - Provide between 5 and 8 key concepts.
+    - Each key concept must contain a maximum of 250 characters.
+    - Each key concept must be a short, distinct phrase or a single sentence.
+    - Do not include any other fields.
+    - Ensure all character and count limits are followed before responding.
     """
     user_data = {"topic": data.topic}
 
