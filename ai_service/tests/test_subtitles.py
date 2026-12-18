@@ -9,6 +9,7 @@ from backend.subtitles import (
     chunk_script,
     get_audio_duration,
     write_subtitles,
+    _fmt,
 )
 
 
@@ -114,6 +115,25 @@ def test_write_subtitles_creates_valid_vtt_and_srt(monkeypatch, tmp_path):
     assert "00:00:10.000 --> 00:00:20.000" in vtt
     assert "1\n00:00:00,000 --> 00:00:10,000" in srt
     assert "2\n00:00:10,000 --> 00:00:20,000" in srt
+
+@pytest.mark.parametrize(
+    "seconds, expected_vtt, expected_srt",
+    [
+        (59.9994, "00:00:59.999", "00:00:59,999"),
+        (59.9996, "00:01:00.000", "00:01:00,000"),
+        (60.0, "00:01:00.000", "00:01:00,000"),
+        (60.0004, "00:01:00.000", "00:01:00,000"),
+        (3599.9994, "00:59:59.999", "00:59:59,999"),
+        (3599.9996, "01:00:00.000", "01:00:00,000"),
+        (3600.0, "01:00:00.000", "01:00:00,000"),
+        (3600.0004, "01:00:00.000", "01:00:00,000"),
+    ],
+)
+def test_timestamp_rounding_boundaries(
+    seconds, expected_vtt, expected_srt
+):
+    assert _fmt(seconds, ".") == expected_vtt
+    assert _fmt(seconds, ",") == expected_srt
 
 
 def test_build_cues_uses_word_boundary_timestamps():
