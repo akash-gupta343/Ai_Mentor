@@ -1,0 +1,340 @@
+"""Idempotent, atomic single-source ingestion (CODE-09).
+
+Place at ai_service/backend/services/source_ingestion.py.
+
+The application must construct IngestDeps with its real database, repository,
+source loader, extractor/normalizer, chunker, and embedder. This module keeps
+those project-specific adapters explicit rather than guessing their APIs.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Callable, Optional, Protocol, Sequence
+
+logger = logging.getLogger(__name__)
+
+
+class Status(str, Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    INDEXED = "indexed"
+    FAILED = "failed"
+
+
+class Outcome(str, Enum):
+    INDEXED = "indexed"
+    ALREADY_PROCESSING = "already_processing"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    outcome: Outcome
+    created: int = 0
+    reused: int = 0
+    deleted: int = 0
+    error_code: Optional[str] = None
+
+
+class IngestError(Exception):
+    """Controlled failure; only the stable code is persisted or logged."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class IngestConfig:
+    max_source_bytes: int = 10_000_000
+    max_chunks: int = 2_000
+    time_budget_s: float = 300.0
+    stale_processing_s: float = 900.0
+    shutdown_grace_s: float = 30.0
+
+
+@dataclass(frozen=True)
+class ChunkRecord:
+    index: int
+    content_hash: str
+    text: str
+    embedding: Optional[Sequence[float]] = None  # None means reuse by hash
+
+
+class DB(Protocol):
+    def execute(self, sql: str, params: dict[str, Any]) -> int:
+        """Execute a statement and return its affected-row count."""
+
+    def transaction(self) -> Any:
+        """Return a context manager yielding a transactional DB handle."""
+
+
+class ChunkRepo(Protocol):
+    def existing_hashes(self, source_id: str) -> set[str]: ...
+
+    def replace_source_chunks(
+        self, tx: Any, source_id: str, chunks: Sequence[ChunkRecord]
+    ) -> None:
+        """Atomically upsert the supplied chunks and delete obsolete chunks.
+
+        Reused records have embedding=None; the repository must retain/reuse
+        the stored embedding for the matching source_id/content_hash.
+        All SQL must use the supplied transaction handle.
+        """
+
+
+@dataclass
+class IngestDeps:
+    db: DB
+    repo: ChunkRepo
+    load_source: Callable[[str], tuple[bytes | str, dict]]
+    extract_and_normalize: Callable[[bytes | str, dict], str]
+    chunk: Callable[[str], list[str]]
+    embed: Callable[[list[str]], list[Sequence[float]]]
+    config: IngestConfig = field(default_factory=IngestConfig)
+
+
+def _claim(db: DB, source_id: str) -> bool:
+    """Atomically claim a source unless another worker is processing it."""
+    affected = db.execute(
+        """
+        UPDATE sources
+           SET status = :processing,
+               error_code = NULL,
+               status_updated_at = now()
+         WHERE id = :id
+           AND status <> :processing
+        """,
+        {"id": source_id, "processing": Status.PROCESSING.value},
+    )
+    return affected == 1
+
+
+def _mark_failed(db: DB, source_id: str, code: str) -> None:
+    """Do not overwrite a completed/indexed state during shutdown races."""
+    db.execute(
+        """
+        UPDATE sources
+           SET status = :failed,
+               error_code = :code,
+               status_updated_at = now()
+         WHERE id = :id
+           AND status = :processing
+        """,
+        {
+            "id": source_id,
+            "failed": Status.FAILED.value,
+            "code": code,
+            "processing": Status.PROCESSING.value,
+        },
+    )
+
+
+# In-process coordination complements (but does not replace) the DB claim.
+_inflight: dict[str, threading.Event] = {}
+_inflight_lock = threading.Lock()
+_idle = threading.Condition(_inflight_lock)
+
+
+def _register(source_id: str) -> threading.Event:
+    event = threading.Event()
+    with _inflight_lock:
+        _inflight[source_id] = event
+    return event
+
+
+def _unregister(source_id: str) -> None:
+    with _idle:
+        _inflight.pop(source_id, None)
+        _idle.notify_all()
+
+
+def shutdown_ingestion(
+    db: DB, grace_s: float = 30.0
+) -> None:
+    """Request cooperative stop, wait up to grace_s, then fail remaining claims.
+
+    A worker that resumes after being marked failed cannot commit chunks:
+    the final transaction first conditionally changes PROCESSING to INDEXED.
+    """
+    with _inflight_lock:
+        for event in _inflight.values():
+            event.set()
+
+    deadline = time.monotonic() + max(0.0, grace_s)
+    with _idle:
+        while _inflight and time.monotonic() < deadline:
+            _idle.wait(timeout=max(0.0, deadline - time.monotonic()))
+        leftovers = list(_inflight)
+
+    for source_id in leftovers:
+        _mark_failed(db, source_id, "shutdown")
+        logger.warning(
+            "ingest marked failed on shutdown source_id=%s", source_id
+        )
+
+
+def recover_stuck_sources(db: DB, stale_s: float) -> int:
+    """Mark stale processing rows failed so they can be retried."""
+    affected = db.execute(
+        """
+        UPDATE sources
+           SET status = :failed,
+               error_code = 'stale_processing',
+               status_updated_at = now()
+         WHERE status = :processing
+           AND status_updated_at < now() - make_interval(secs => :stale)
+        """,
+        {
+            "failed": Status.FAILED.value,
+            "processing": Status.PROCESSING.value,
+            "stale": stale_s,
+        },
+    )
+    logger.info("recovered stale processing sources count=%d", affected)
+    return affected
+
+
+def _content_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def ingest_source(source_id: str, deps: IngestDeps) -> IngestResult:
+    """Ingest one source; unchanged chunk hashes reuse stored embeddings."""
+    cfg = deps.config
+    stop = _register(source_id)
+
+    # Register before claiming so shutdown cannot miss the claim/register gap.
+    if not _claim(deps.db, source_id):
+        _unregister(source_id)
+        logger.info(
+            "ingest skipped, already processing source_id=%s", source_id
+        )
+        return IngestResult(Outcome.ALREADY_PROCESSING)
+
+    started = time.monotonic()
+
+    def checkpoint() -> None:
+        if stop.is_set():
+            raise IngestError("shutdown")
+        if time.monotonic() - started > cfg.time_budget_s:
+            raise IngestError("time_budget_exceeded")
+
+    try:
+        content, metadata = deps.load_source(source_id)
+        source_size = (
+            len(content.encode("utf-8"))
+            if isinstance(content, str)
+            else len(content)
+        )
+        if source_size > cfg.max_source_bytes:
+            raise IngestError("source_too_large")
+        checkpoint()
+
+        normalized_text = deps.extract_and_normalize(content, metadata)
+        pieces = deps.chunk(normalized_text)
+        if len(pieces) > cfg.max_chunks:
+            raise IngestError("too_many_chunks")
+        checkpoint()
+
+        hashes = [_content_hash(piece) for piece in pieces]
+        existing = deps.repo.existing_hashes(source_id)
+
+        # Embed each distinct new content hash once, even if the same
+        # paragraph occurs multiple times in this source.
+        first_index_by_hash: dict[str, int] = {}
+        for index, content_hash in enumerate(hashes):
+            if content_hash not in existing:
+                first_index_by_hash.setdefault(content_hash, index)
+
+        unique_new = list(first_index_by_hash.values())
+        embedded_by_hash: dict[str, Sequence[float]] = {}
+        if unique_new:
+            vectors = deps.embed([pieces[index] for index in unique_new])
+            if len(vectors) != len(unique_new):
+                raise IngestError("embedding_count_mismatch")
+            embedded_by_hash = {
+                hashes[index]: vector
+                for index, vector in zip(unique_new, vectors)
+            }
+
+        checkpoint()
+
+        records = [
+            ChunkRecord(
+                index=index,
+                content_hash=content_hash,
+                text=piece,
+                embedding=embedded_by_hash.get(content_hash),
+            )
+            for index, (content_hash, piece) in enumerate(zip(hashes, pieces))
+        ]
+
+        # Claim completion inside the same transaction as chunk replacement.
+        # If shutdown/recovery already changed the status, rowcount is zero and
+        # no chunk mutation is allowed to commit.
+        with deps.db.transaction() as tx:
+            claimed_for_commit = tx.execute(
+                """
+                UPDATE sources
+                   SET status = :indexed,
+                       error_code = NULL,
+                       status_updated_at = now()
+                 WHERE id = :id
+                   AND status = :processing
+                """,
+                {
+                    "id": source_id,
+                    "indexed": Status.INDEXED.value,
+                    "processing": Status.PROCESSING.value,
+                },
+            )
+            if claimed_for_commit != 1:
+                raise IngestError("claim_lost")
+
+            deps.repo.replace_source_chunks(tx, source_id, records)
+
+        created = len(unique_new)
+        reused = len(pieces) - created
+        deleted = len(existing - set(hashes))
+        result = IngestResult(
+            Outcome.INDEXED,
+            created=created,
+            reused=reused,
+            deleted=deleted,
+        )
+        logger.info(
+            "ingest ok source_id=%s created=%d reused=%d deleted=%d",
+            source_id,
+            result.created,
+            result.reused,
+            result.deleted,
+        )
+        return result
+
+    except IngestError as error:
+        code = error.code
+    except Exception as error:  # noqa: BLE001
+        # Never log exception messages: providers/parsers may include source text.
+        code = "ingest_error"
+        logger.error(
+            "ingest failed source_id=%s exception_type=%s",
+            source_id,
+            type(error).__name__,
+        )
+    finally:
+        _unregister(source_id)
+
+    _mark_failed(deps.db, source_id, code)
+    logger.warning("ingest failed source_id=%s code=%s", source_id, code)
+    return IngestResult(Outcome.FAILED, error_code=code)
+
+
+def run_tracked_ingest(source_id: str, deps: IngestDeps) -> None:
+    """FastAPI background-task entry point."""
+    ingest_source(source_id, deps)
