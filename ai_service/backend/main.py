@@ -12,6 +12,7 @@ from backend.api.v1.router import api_v1_router
 from backend.config import JOB_SHUTDOWN_GRACE_PERIOD_SECONDS, RAG_ENABLED, get_cors_allowed_origins, validate_rag_service_key
 from backend import db
 from backend.job_shutdown import wait_for_jobs_to_finish
+from backend.services.embedding_guards import run_startup_embedding_guards
 from backend.services.job_tracker import (
     active_jobs,
     job_status,
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
 
     if RAG_ENABLED:
         db.open_database_pool()
+        run_startup_embedding_guards()
 
     job_tracker.shutting_down = False
 
