@@ -352,18 +352,20 @@ const getWatchedVideos = async (req, res, next) => {
         const safeProgress = Number(
           Math.max(0, Math.min(100, watchHistory.progressPercent || 0)).toFixed(1),
         );
+        const isCompleted = watchHistory.status === "completed" || safeProgress >= 80;
+        const status = isCompleted ? "completed" : watchHistory.status || "in-progress";
         watchedVideos.push({
           lessonId,
           courseId: course.courseId,
           course: course.courseTitle || "Course",
           title: watchHistory.title || "Untitled Lesson",
           thumbnail: watchHistory.thumbnail,
-          progress: Number(safeProgress.toFixed(1)),
+          progress: safeProgress,
           currentTime: watchHistory.currentTime || 0,
           duration: watchHistory.duration || 0,
           formattedDuration: watchHistory.formattedDuration || "0:00",
           lastWatched: watchHistory.lastWatched,
-          status: watchHistory.status || "in-progress",
+          status,
         });
 
         const courseId = String(course.courseId);
@@ -376,7 +378,7 @@ const getWatchedVideos = async (req, res, next) => {
           totalSeconds += watchHistory.currentTime;
         }
 
-        if (watchHistory.status === "completed" || safeProgress >= 80) {
+        if (isCompleted) {
           completedCount++;
         }
       });
