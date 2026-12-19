@@ -189,15 +189,30 @@ async def test_process_lesson_groq_call_site_explicit_timeout():
 def test_syllabus_timeout_triggers_groq_fallback():
     """TimeoutError from Gemini triggers Groq fallback in /generate-syllabus."""
     req = api.SyllabusRequest(course_title="Python 101", category="Programming")
+    valid_syllabus = {
+        "modules": [
+            {
+                "title": "Module 1: Introduction",
+                "lessons": [
+                    {
+                        "title": "Lesson 1: Basics",
+                        "duration": "5 mins",
+                        "type": "video",
+                    }
+                ],
+            }
+        ]
+    }
     mock_groq_resp = MagicMock()
-    mock_groq_resp.choices = [MagicMock(message=MagicMock(content=json.dumps({"modules": ["mod1"]})))]
+    mock_groq_resp.choices = [
+        MagicMock(message=MagicMock(content=json.dumps(valid_syllabus)))
+    ]
 
     with patch.object(api.gemini_client.models, "generate_content", side_effect=TimeoutError("Request timed out")), \
          patch.object(api.groq_client.chat.completions, "create", return_value=mock_groq_resp) as mock_groq:
         result = api.generate_syllabus(req)
-        assert result == {"modules": ["mod1"]}
+        assert result == valid_syllabus
         mock_groq.assert_called_once()
-
 
 def test_quiz_timeout_triggers_groq_fallback():
     """TimeoutError from Gemini triggers Groq fallback in /generate-quiz."""

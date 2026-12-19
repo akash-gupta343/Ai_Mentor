@@ -36,6 +36,7 @@ def generate_gemini_content(
     system_instruction: str,
     user_data: dict[str, Any],
     model: str = GEMINI_MODEL,
+    json_mode: bool = False,
     **kwargs: Any,
 ) -> Any:
     """Generate content with Gemini and return the SDK response."""
@@ -51,6 +52,8 @@ def generate_gemini_content(
     temperature = kwargs.get("temperature")
     if temperature is not None:
         config_options["temperature"] = temperature
+    if json_mode:
+        config_options["response_mime_type"] = "application/json"
 
     return client.models.generate_content(
         model=model,

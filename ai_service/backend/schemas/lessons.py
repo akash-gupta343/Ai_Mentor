@@ -45,7 +45,19 @@ class LessonRequest(APIRequest):
 class SyllabusRequest(APIRequest):
     course_title: str = Field(..., min_length=1, max_length=100)
     category: str | None = Field(None, max_length=100)
+class SyllabusLesson(BaseModel):
+    title: str
+    duration: str
+    type: str
 
+
+class SyllabusModule(BaseModel):
+    title: str
+    lessons: list[SyllabusLesson]
+
+
+class SyllabusResponse(BaseModel):
+    modules: list[SyllabusModule]
 
 class ExplainCodeRequest(APIRequest):
     code: str = Field(..., min_length=1, max_length=20000)

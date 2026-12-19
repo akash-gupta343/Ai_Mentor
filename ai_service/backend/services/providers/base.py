@@ -14,6 +14,7 @@ from backend.schemas.lessons import (
     QuizRequest,
     QuizResponse,
     SyllabusRequest,
+    SyllabusResponse,
 )
 from backend.utils.logging_utils import log_event, short_error
 
@@ -49,7 +50,9 @@ EXPLAIN_CODE_REQUIRED_KEYS = {
 
 _FENCE_START = re.compile(r"^```[a-zA-Z0-9_-]*\s*")
 _FENCE_END = re.compile(r"\s*```$")
-
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+_JSON_OBJECT_RE = re.compile(r"\{[\s\S]*\}")
+_JSON_ARRAY_RE = re.compile(r"\[[\s\S]*\]")
 
 def serialize_user_data(user_data: dict[str, Any]) -> str:
     """Serialize user input as JSON with UTF-8 characters preserved."""
@@ -63,6 +66,37 @@ def clean_json_markdown(text: str) -> str:
     cleaned = _FENCE_END.sub("", cleaned, count=1)
     return cleaned.strip()
 
+def extract_json(text: str) -> Any:
+    """Extract and parse a JSON object or array from model output.
+
+    Handles raw JSON, markdown code fences (even with surrounding prose),
+    and JSON embedded inside extra conversational text.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        raise json.JSONDecodeError("Empty response; no JSON found", cleaned, 0)
+
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+
+    fence_match = _FENCED_JSON_RE.search(cleaned)
+    if fence_match:
+        try:
+            return json.loads(fence_match.group(1).strip())
+        except json.JSONDecodeError:
+            pass
+
+    for pattern in (_JSON_OBJECT_RE, _JSON_ARRAY_RE):
+        match = pattern.search(cleaned)
+        if match:
+            try:
+                return json.loads(match.group(0))
+            except json.JSONDecodeError:
+                pass
+
+    raise json.JSONDecodeError("No valid JSON found in response", cleaned, 0)
 
 class BaseAIProvider(ABC):
     """Abstract base class for AI model providers.
@@ -126,7 +160,7 @@ class BaseAIProvider(ABC):
     ) -> Any:
         text = self._complete_text(system_instruction, user_data, **kwargs)
         try:
-            return json.loads(clean_json_markdown(text))
+            return extract_json(text)
         except json.JSONDecodeError as json_error:
             log_event(
                 "ERROR",
@@ -134,7 +168,6 @@ class BaseAIProvider(ABC):
                 error=short_error(json_error),
             )
             raise
-
     # -------------------------------------------------------- template methods
 
     def generate_lesson_script(self, data: LessonRequest) -> tuple[str, str, str]:
@@ -175,12 +208,16 @@ class BaseAIProvider(ABC):
             provided in the JSON data. Respond with ONLY a valid JSON object, without
             markdown or code fences, using this structure:
             {{
-              "title": "Module 1: Introduction",
-              "lessons": [
+              "modules": [
                 {{
-                  "title": "Lesson 1: Basics",
-                  "duration": "5 mins",
-                  "type": "video"
+                  "title": "Module 1: Introduction",
+                  "lessons": [
+                    {{
+                      "title": "Lesson 1: Basics",
+                      "duration": "5 mins",
+                      "type": "video"
+                    }}
+                  ]
                 }}
               ]
             }}
@@ -194,12 +231,15 @@ class BaseAIProvider(ABC):
         }
 
         log_event("RUN", f"Generating syllabus with {self.provider_name}")
-        return self._complete_json(
+        syllabus_data = self._complete_json(
             system_instruction,
             user_data,
             label="syllabus",
             max_tokens=1000,
+            json_mode=True,
         )
+        validated_syllabus = SyllabusResponse.model_validate(syllabus_data)
+        return validated_syllabus.model_dump()
 
     def generate_quiz(self, data: QuizRequest) -> QuizResponse:
         """Generate 4-question quiz from lesson text."""
