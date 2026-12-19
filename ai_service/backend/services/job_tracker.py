@@ -88,8 +88,12 @@ def compute_cache_key(data: LessonRequest) -> str:
 
 def compute_base_filename(topic: str, force: bool = False) -> str:
     """Generate a clean, timestamped base filename for artifacts."""
-    topic_clean = re.sub(r"[^\w\s-]", "", topic).strip().replace(" ", "_")
-    topic_clean = topic_clean[:81]
+    normalized_whitespace = re.sub(r"\s+", "_", (topic or "").strip())
+    topic_clean = re.sub(r"[^\w-]", "", normalized_whitespace)
+    topic_clean = topic_clean[:81].strip("_-")
+    if not topic_clean:
+        topic_clean = "topic"
+
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     unique_suffix = uuid.uuid4().hex[:8]
     return f"{topic_clean}_{timestamp}_{unique_suffix}"
