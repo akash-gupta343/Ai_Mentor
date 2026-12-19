@@ -1,3 +1,4 @@
+import { Helmet } from "react-helmet-async";
 import { apiFetch as fetch } from "../lib/api";
 import React, { useState } from "react";
 import { Flag, Mail, Phone, FileText, Award, CheckCircle2, AlertCircle } from "lucide-react";
@@ -117,6 +118,11 @@ const ReportPage = () => {
 
   return (
     <main>
+      <Helmet>
+        <title>Reports | UptoSkills</title>
+        <meta name="description" content="View and manage your learning reports on UptoSkills." />
+      </Helmet>
+
       <div className="p-6 md:p-10 max-w-2xl mx-auto">
         {/* Header */}
         <div className="mb-10">

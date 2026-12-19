@@ -1,3 +1,4 @@
+import { Helmet } from "react-helmet-async";
 import { useId, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { Eye, EyeOff, ArrowLeft } from "lucide-react";
@@ -75,6 +76,11 @@ const ResetPassword = () => {
 
   return (
     <AuthLayout title="Reset Password" subtitle="Set a new password for your account.">
+      <Helmet>
+        <title>Reset Password | UptoSkills</title>
+        <meta name="description" content="Create a new password for your UptoSkills account." />
+      </Helmet>
+
       <div className="mt-8">
         {success ? (
           <div className="text-center">

@@ -1,3 +1,4 @@
+import { Helmet } from "react-helmet-async";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Mail, ArrowLeft } from "lucide-react";
@@ -49,6 +50,11 @@ const ForgotPassword = () => {
       title="Forgot Password?"
       subtitle="Enter your email address and we'll send you a link to reset your password."
     >
+      <Helmet>
+        <title>Forgot Password | UptoSkills</title>
+        <meta name="description" content="Reset your UptoSkills account password securely." />
+      </Helmet>
+
       <div className="mt-8">
         {message ? (
           <div className="text-center">

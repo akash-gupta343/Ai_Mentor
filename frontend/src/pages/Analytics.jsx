@@ -1,3 +1,4 @@
+import { Helmet } from "react-helmet-async";
 import {
   BookOpen,
   Calendar,
@@ -418,6 +419,14 @@ const Analytics = () => {
 
   return (
     <>
+      <Helmet>
+        <title>Analytics | UptoSkills</title>
+        <meta
+          name="description"
+          content="Track your learning analytics and progress on UptoSkills."
+        />
+      </Helmet>
+
       <main className="p-4 md:p-6 lg:p-8">
         {/* Welcome Section */}
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

@@ -1,3 +1,4 @@
+import { Helmet } from "react-helmet-async";
 import { apiFetch as fetch } from "../lib/api";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
@@ -256,6 +257,14 @@ const CompleteProfilePage = () => {
           : "Add a few more details to personalize your experience."
       }
     >
+      <Helmet>
+        <title>Complete Your Profile | UptoSkills</title>
+        <meta
+          name="description"
+          content="Complete your profile details to get started with UptoSkills."
+        />
+      </Helmet>
+
       <form noValidate onSubmit={handleSubmit} className="space-y-3">
         {/* ─── Dynamic Field: Profile Picture ─── */}
         {showAvatarField && (

@@ -1,3 +1,4 @@
+import { Helmet } from "react-helmet-async";
 import { apiFetch as fetch } from "../lib/api";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -1037,6 +1038,14 @@ export default function Learning() {
   });
   return (
     <div className="lw-page">
+      <Helmet>
+        <title>{`${currentLesson?.title || "Learning"} | UptoSkills`}</title>
+        <meta
+          name="description"
+          content="Watch lessons, follow transcripts, and track your learning progress on UptoSkills."
+        />
+      </Helmet>
+
       <div className="lw-inner" ref={workspaceRef}>
         <nav className="lw-breadcrumb" aria-label={t("learning.workspace.breadcrumb")}>
           <button type="button" aria-label={t("nav.dashboard")} onClick={() => navigate("/")}>
