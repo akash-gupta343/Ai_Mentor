@@ -64,6 +64,19 @@ class QuizQuestion(BaseModel):
     explanation: str
 
 
+    @field_validator("options")
+    @classmethod
+    def validate_options(cls,options:list[str])->list[str]:
+        normalized_options=[
+            option.strip().casefold() for option in options
+        ]
+        if any(not option for option in normalized_options):
+            raise ValueError("Quiz options must not contain blank choices.")
+        if len(set(normalized_options))!=len(normalized_options):
+            raise ValueError("Quiz options must be unique")
+        return options
+
+
 class QuizResponse(BaseModel):
     questions: list[QuizQuestion]
 
