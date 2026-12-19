@@ -25,11 +25,12 @@ export const askAssistantAI = async ({
   }
 
   try {
+    const aiHeaders = await getAIServiceHeaders(key);
     const response = await fetch(`${url.replace(/\/+$/, "")}/assistant/chat`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(await getAIServiceHeaders(key)),
+        ...aiHeaders,
       },
       body: JSON.stringify({
         message,

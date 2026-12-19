@@ -2,7 +2,7 @@ import pino from "pino";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { describeError } from "./errorDetails.js";
 
-// Carry only the server-generated ID, never the request object or its headers.
+// Carry only the validated identifiers, never the request object or its headers.
 export const requestIds = new AsyncLocalStorage();
 export const logDestination = pino.destination({ sync: false });
 
@@ -30,11 +30,14 @@ const privateFields = [
   "idempotencyKey",
 ];
 
-const buildLogger = (name = "LOG", prodRedactPaths = []) =>
+const buildLogger = (name = "LOG", prodRedactPaths = [], options = {}) =>
   pino(
     {
       name,
-      level: process.env.LOG_LEVEL || (process.env.NODE_ENV === "production" ? "info" : "debug"),
+      level:
+        options.level ||
+        process.env.LOG_LEVEL ||
+        (process.env.NODE_ENV === "production" ? "info" : "debug"),
       redact: {
         paths: [
           ...new Set([
@@ -47,11 +50,13 @@ const buildLogger = (name = "LOG", prodRedactPaths = []) =>
       },
       serializers: { err: describeError },
       mixin() {
-        const requestId = requestIds.getStore();
-        return requestId ? { requestId } : {};
+        const context = requestIds.getStore();
+        return context
+          ? { requestId: context.requestId, correlationId: context.correlationId }
+          : {};
       },
     },
-    logDestination,
+    options.destination ?? logDestination,
   );
 
 export default buildLogger;
