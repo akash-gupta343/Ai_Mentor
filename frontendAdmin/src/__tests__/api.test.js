@@ -8,6 +8,30 @@ afterEach(() => {
 });
 
 describe("admin API client", () => {
+  it("preserves server validation errors and status", async () => {
+    const responseData = {
+      message: "Please correct the highlighted fields",
+      errors: {
+        title: "Title is required",
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        json: vi.fn().mockResolvedValue(responseData),
+      }),
+    );
+
+    await expect(callApi("/courses", { method: "POST" })).rejects.toMatchObject({
+      message: "Please correct the highlighted fields",
+      status: 400,
+      data: responseData,
+    });
+  });
+
   it("adds the stored bearer token and caller headers", async () => {
     localStorage.setItem("token", "admin-token");
 

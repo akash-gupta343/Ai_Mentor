@@ -1,6 +1,6 @@
 import { jwtDecode } from "jwt-decode";
 import { lazy, Suspense, useMemo, useState, useEffect } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useBlocker, useLocation } from "react-router-dom";
 import Header from "./components/Header";
 import AdminSidebar from "./components/layout/AdminSidebar";
 import Toast from "./components/Toast";
@@ -74,9 +74,41 @@ function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isNotFound, setIsNotFound] = useState(false);
+  const [isFormDirty, setIsFormDirty] = useState(false);
+
+  const confirmNavigation = () => {
+    if (!isFormDirty) return true;
+
+    return window.confirm("You have unsaved changes. Are you sure you want to leave this page?");
+  };
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (!isFormDirty) return;
+
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isFormDirty]);
+
+  // Block links, programmatic navigation and browser history consistently.
+  // Logout is confirmed before credentials are cleared. Session expiry must still redirect.
+  useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      currentLocation.pathname !== nextLocation.pathname &&
+      Boolean(localStorage.getItem("token")) &&
+      !confirmNavigation(),
+  );
+
   const courseMatch = location.pathname.match(/^\/courses\/([^/]+)$/);
 
   useEffect(() => {
+    setIsFormDirty(false);
     const pathName = location.pathname.replace("/", "");
     if (pathName === "" || pathName === "dashboard") {
       setPage("dashboard");
@@ -147,7 +179,7 @@ function App() {
       <div className="min-h-screen bg-canvas-alt text-main">
         <AdminSidebar
           page={page}
-          onPageChange={setPage}
+          confirmNavigation={confirmNavigation}
           mobileOpen={mobileNav}
           onMobileClose={() => setMobileNav(false)}
           collapsed={sidebarCollapsed}
@@ -159,6 +191,7 @@ function App() {
         >
           <Header
             title={title}
+            confirmNavigation={confirmNavigation}
             onMenuClick={() => setMobileNav(true)}
             onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
             sidebarCollapsed={sidebarCollapsed}
@@ -169,7 +202,10 @@ function App() {
               {courseMatch ? (
                 <CourseDetailsPage courseId={decodeURIComponent(courseMatch[1])} />
               ) : CurrentPage ? (
-                <CurrentPage />
+                <CurrentPage
+                  setIsFormDirty={setIsFormDirty}
+                  confirmNavigation={confirmNavigation}
+                />
               ) : (
                 <DashboardPage />
               )}

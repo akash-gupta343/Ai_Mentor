@@ -27,7 +27,7 @@ const ICONS = {
 
 function AdminSidebar({
   page,
-  onPageChange,
+  confirmNavigation = () => true,
   mobileOpen = false,
   onMobileClose,
   collapsed = false,
@@ -40,6 +40,7 @@ function AdminSidebar({
   const isCompact = collapsed && !mobileOpen;
 
   const confirmLogout = () => {
+    if (!confirmNavigation()) return;
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     setShowLogoutConfirm(false);
@@ -47,7 +48,6 @@ function AdminSidebar({
   };
 
   const openSettings = () => {
-    onPageChange("settings");
     navigate("/settings");
     onMobileClose?.();
   };
@@ -96,7 +96,6 @@ function AdminSidebar({
           <Link
             to="/dashboard"
             onClick={() => {
-              onPageChange("dashboard");
               onMobileClose?.();
             }}
             className="flex items-center justify-center gap-3"
@@ -133,7 +132,6 @@ function AdminSidebar({
                   key={id}
                   type="button"
                   onClick={() => {
-                    onPageChange(id);
                     navigate(`/${id}`);
                     onMobileClose?.();
                   }}

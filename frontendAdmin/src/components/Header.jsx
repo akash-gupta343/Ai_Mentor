@@ -28,6 +28,7 @@ const QUICK_JUMP_PAGES = [
 ];
 
 const Header = ({
+  confirmNavigation = () => true,
   onMenuClick,
   onToggleSidebar,
   sidebarCollapsed,
@@ -168,6 +169,7 @@ const Header = ({
   };
 
   const confirmLogout = () => {
+    if (!confirmNavigation()) return;
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     setShowLogoutConfirm(false);
