@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Exportar informe",
+    "export_preparing": "Preparando el informe para imprimir...",
+    "export_error": "No se pudo abrir el di?logo de impresi?n. Int?ntalo de nuevo.",
+    "report_title": "Informe de an?lisis de aprendizaje",
+    "report_student": "Estudiante",
+    "report_date_range": "Rango de fechas",
+    "report_created": "Creado el",
     "title": "Análisis",
     "subtitle": "Rastrea tu progreso de aprendizaje",
     "loading": "Cargando análisis...",

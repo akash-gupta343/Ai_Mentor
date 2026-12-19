@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Exportar relat?rio",
+    "export_preparing": "Preparando relat?rio para impress?o...",
+    "export_error": "N?o foi poss?vel abrir a janela de impress?o. Tente novamente.",
+    "report_title": "Relat?rio de an?lise de aprendizagem",
+    "report_student": "Estudante",
+    "report_date_range": "Per?odo",
+    "report_created": "Criado em",
     "title": "Análises",
     "subtitle": "Acompanhe seu progresso de aprendizado",
     "loading": "Carregando análises...",

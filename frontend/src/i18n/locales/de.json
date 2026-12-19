@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Bericht exportieren",
+    "export_preparing": "Bericht wird zum Drucken vorbereitet...",
+    "export_error": "Der Druckdialog konnte nicht ge?ffnet werden. Bitte erneut versuchen.",
+    "report_title": "Lernanalysebericht",
+    "report_student": "Lernender",
+    "report_date_range": "Zeitraum",
+    "report_created": "Erstellt am",
     "title": "Analytik",
     "subtitle": "Verfolgen Sie Ihren Lernfortschritt",
     "loading": "Analysen werden geladen...",

@@ -254,6 +254,13 @@
     }
   },
   "analytics": {
+    "export_report": "Export Report",
+    "export_preparing": "Preparing report for printing...",
+    "export_error": "Unable to open the print dialog. Please try again.",
+    "report_title": "Learning Analytics Report",
+    "report_student": "Student",
+    "report_date_range": "Date range",
+    "report_created": "Created on",
     "title": "Analytics",
     "subtitle": "Track your learning progress",
     "loading": "Loading analytics...",

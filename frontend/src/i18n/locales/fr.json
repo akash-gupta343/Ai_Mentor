@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Exporter le rapport",
+    "export_preparing": "Pr?paration du rapport pour l'impression...",
+    "export_error": "Impossible d'ouvrir la fen?tre d'impression. Veuillez r?essayer.",
+    "report_title": "Rapport d'analyse de l'apprentissage",
+    "report_student": "?tudiant",
+    "report_date_range": "P?riode",
+    "report_created": "Cr?? le",
     "title": "Analytique",
     "subtitle": "Suivez vos progrès d'apprentissage",
     "loading": "Chargement des analyses...",
