@@ -83,6 +83,18 @@ if (
 # Maximum concurrent lesson-generation jobs
 MAX_ACTIVE_LESSON_JOBS = int(os.getenv("MAX_ACTIVE_LESSON_JOBS", "2") or "2")
 
+# Suggested Retry-After delay (in seconds) for active job status polling
+try:
+    JOB_STATUS_RETRY_AFTER_SECONDS = int(
+        os.getenv("JOB_STATUS_RETRY_AFTER_SECONDS", "5").strip() or "5"
+    )
+except ValueError as exc:
+    raise ValueError(
+        "JOB_STATUS_RETRY_AFTER_SECONDS must be a positive integer."
+    ) from exc
+if JOB_STATUS_RETRY_AFTER_SECONDS < 1:
+    raise ValueError("JOB_STATUS_RETRY_AFTER_SECONDS must be a positive integer.")
+
 # Optional: Fallback AI provider
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = get_model_config("GROQ_MODEL", "llama-3.3-70b-versatile")
