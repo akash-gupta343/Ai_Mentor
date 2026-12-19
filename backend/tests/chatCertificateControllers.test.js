@@ -502,6 +502,38 @@ test("completed course generation returns a downloadable PDF", async () => {
   assert.equal(state.sent.subarray(0, 5).toString("ascii"), "%PDF-");
 });
 
+test("certificate generation returns a safe error when course lookup fails", async () => {
+  Course.findByPk = async () => {
+    throw new Error("Database connection details");
+  };
+
+  const { state, res } = response();
+
+  await generateCertificate(
+    {
+      user: {
+        name: "Neeraj Kumar Saini",
+        purchasedCourses: [
+          { courseId: 1, courseTitle: "Node", progress: { completedLessons: [1, 2] } },
+        ],
+      },
+      query: { courseId: "1" },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 500);
+  assert.deepEqual(state.body, {
+    success: false,
+    error: {
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Internal Server Error",
+      details: [],
+    },
+  });
+  assert.equal(state.sent, undefined);
+});
+
 test("invalid AI service route is dropped and empty replies use a localization key", async () => {
   const source = await import("node:fs/promises").then(({ readFile }) =>
     readFile(new URL("../controllers/chatController.js", import.meta.url), "utf8"),
