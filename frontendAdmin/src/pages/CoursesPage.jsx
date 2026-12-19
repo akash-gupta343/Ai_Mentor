@@ -14,6 +14,7 @@ import CourseStatusDropdown from "../components/CourseStatusDropdown";
 import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
 import CourseBuilderModal from "../components/CourseBuilderModal";
 import { useToast } from "../context/ToastContext";
+import DetailDrawer from "../components/DetailDrawer";
 import { Link, useSearchParams } from "react-router-dom";
 
 // ─── MultiSelect Dropdown ─────────────────────────────────────────────────────
@@ -185,6 +186,11 @@ function CoursesPage() {
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [selectedCourseForDetails, setSelectedCourseForDetails] = useState(null);
+
+  const closeCourseDetails = useCallback(() => {
+    setSelectedCourseForDetails(null);
+  }, []);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newCourse, setNewCourse] = useState({
     title: "",
@@ -861,6 +867,14 @@ function CoursesPage() {
                       >
                         Students
                       </button>
+                      <span>•</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCourseForDetails(course)}
+                        className="text-blue-500 hover:text-blue-600 font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
+                      >
+                        Details
+                      </button>
                     </div>
                   </td>
                   <td className="pr-4">
@@ -948,6 +962,14 @@ function CoursesPage() {
                   {new Date(course.createdAt).toLocaleDateString()}
                 </span>
               </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCourseForDetails(course)}
+                aria-label={`View details for ${course.title}`}
+                className="mt-3 w-full rounded-lg border border-blue-500/30 px-3 py-2 text-xs font-bold text-blue-500 hover:bg-blue-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                View course details
+              </button>{" "}
             </div>
           ))
         ) : (
@@ -1172,6 +1194,70 @@ function CoursesPage() {
             )}
           </div>
         </div>
+      )}
+      {selectedCourseForDetails && (
+        <DetailDrawer
+          title={selectedCourseForDetails.title || "Course Details"}
+          description="Course information"
+          onClose={closeCourseDetails}
+        >
+          <div className="space-y-5">
+            <div>
+              <p className="text-sm text-muted">Course ID</p>
+              <p className="font-semibold text-main">{selectedCourseForDetails.id}</p>
+            </div>
+
+            <div>
+              <p className="text-sm text-muted">Course Title</p>
+              <p className="font-semibold text-main">
+                {selectedCourseForDetails.title || "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-sm text-muted">Category</p>
+              <p className="font-semibold text-main">
+                {selectedCourseForDetails.category || "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-sm text-muted">Price</p>
+              <p className="font-semibold text-main">
+                {selectedCourseForDetails.priceValue != null
+                  ? Number(selectedCourseForDetails.priceValue) === 0
+                    ? "Free"
+                    : `${selectedCourseForDetails.priceValue} ${selectedCourseForDetails.currency || "INR"}`
+                  : "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-sm text-muted">Status</p>
+              <p className="font-semibold text-main">
+                {selectedCourseForDetails.status || "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-sm text-muted">Created At</p>
+              <p className="font-semibold text-main">
+                {selectedCourseForDetails.createdAt
+                  ? new Date(selectedCourseForDetails.createdAt).toLocaleString()
+                  : "Not available"}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-sm text-muted">Updated At</p>
+              <p className="font-semibold text-main">
+                {selectedCourseForDetails.updatedAt
+                  ? new Date(selectedCourseForDetails.updatedAt).toLocaleString()
+                  : "Not available"}
+              </p>
+            </div>
+          </div>
+        </DetailDrawer>
       )}
     </>
   );
