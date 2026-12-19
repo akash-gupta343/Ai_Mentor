@@ -59,15 +59,44 @@ router.post(
           error: { code: "BAD_REQUEST", message: "Invalid course price", details: [] },
         });
       }
+      const amount = Math.round(priceValue * 100);
+      const currency = (courseRecord.currency || "INR").toUpperCase();
+      const courseTitle = courseRecord.title || "Course";
+
+      const requestHash = crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify({
+            gateway: "razorpay",
+            courseId: courseRecord.id,
+            amount,
+            currency,
+          }),
+        )
+        .digest("hex");
 
       log.info({ idempotencyKey }, "Idempotency key received");
 
       // Look up existing key and enforce user ownership.
       const existing = await Payment.findOne({
-        where: { idempotencyKey },
+        where: {
+          userId,
+          gateway: "razorpay",
+          idempotencyKey,
+        },
       });
 
       if (existing) {
+        if (existing.requestHash !== requestHash) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "IDEMPOTENCY_CONFLICT",
+              message: "Idempotency key was already used for a different payment request",
+              details: [],
+            },
+          });
+        }
         if (existing.userId !== userId) {
           return res.status(403).json({
             success: false,
@@ -83,11 +112,18 @@ router.post(
           log.info({ idempotencyKey }, "Returning cached Razorpay response");
           return res.status(200).json(existing.cachedResponse);
         }
+        if (existing.status !== "failed") {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "PAYMENT_IN_PROGRESS",
+              message: "A payment request with this key is already in progress",
+              details: [],
+            },
+          });
+        }
       }
 
-      const amount = Math.round(priceValue * 100);
-      const currency = (courseRecord.currency || "INR").toUpperCase();
-      const courseTitle = courseRecord.title || "Course";
       const cacheExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
       const options = {
@@ -104,32 +140,102 @@ router.post(
 
       // Persist or re-initiate the payment before contacting Razorpay.
       let payment;
-      if (existing && typeof existing.update === "function") {
-        payment = existing;
-        await payment.update({
-          courseId: courseRecord.id,
-          courseTitle,
-          amount,
-          currency,
-          status: "initiated",
-          gateway: "razorpay",
-          cachedResponse: {},
-          cacheExpiresAt,
-        });
-      } else {
-        payment = await Payment.create({
-          userId,
-          courseId: courseRecord.id,
-          courseTitle,
-          amount,
-          currency,
-          status: "initiated",
-          gateway: "razorpay",
-          idempotencyKey,
-          cacheExpiresAt,
-        });
-      }
+      if (existing) {
+        const [updatedCount] = await Payment.update(
+          {
+            courseId: courseRecord.id,
+            courseTitle,
+            amount,
+            currency,
+            requestHash,
+            status: "initiated",
+            gateway: "razorpay",
+            cachedResponse: {},
+            cacheExpiresAt,
+          },
+          {
+            where: {
+              id: existing.id,
+              userId,
+              gateway: "razorpay",
+              requestHash,
+              status: "failed",
+            },
+          },
+        );
 
+        if (updatedCount !== 1) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "PAYMENT_IN_PROGRESS",
+              message: "Another request has already started this payment",
+              details: [],
+            },
+          });
+        }
+
+        payment = await Payment.findByPk(existing.id);
+      } else {
+        try {
+          payment = await Payment.create({
+            userId,
+            courseId: courseRecord.id,
+            courseTitle,
+            amount,
+            currency,
+            status: "initiated",
+            gateway: "razorpay",
+            idempotencyKey,
+            requestHash,
+            cacheExpiresAt,
+          });
+        } catch (createError) {
+          if (createError.name !== "SequelizeUniqueConstraintError") {
+            throw createError;
+          }
+
+          const concurrentPayment = await Payment.findOne({
+            where: { userId, gateway: "razorpay", idempotencyKey },
+          });
+
+          if (!concurrentPayment) {
+            throw createError;
+          }
+
+          if (concurrentPayment.requestHash !== requestHash) {
+            return res.status(409).json({
+              success: false,
+              error: {
+                code: "IDEMPOTENCY_CONFLICT",
+                message: "Idempotency key was already used for a different payment request",
+                details: [],
+              },
+            });
+          }
+
+          const hasCachedPayload =
+            concurrentPayment.cachedResponse &&
+            Object.keys(concurrentPayment.cachedResponse).length > 0;
+
+          const isNotExpired =
+            !concurrentPayment.cacheExpiresAt ||
+            new Date(concurrentPayment.cacheExpiresAt) > new Date();
+
+          if (hasCachedPayload && isNotExpired && concurrentPayment.status !== "failed") {
+            return res.status(200).json(concurrentPayment.cachedResponse);
+          }
+
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "PAYMENT_IN_PROGRESS",
+              message: "Another request has already started this payment",
+              details: [],
+            },
+          });
+        }
+      }
       let order;
 
       try {

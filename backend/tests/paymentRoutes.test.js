@@ -221,43 +221,293 @@ test("Stripe checkout rejects invalid course data, missing idempotency keys, and
   });
 });
 
-test("Stripe checkout returns a non-expired cached idempotent response for matching user, rejects other users", async () => {
+test("Stripe checkout returns a non-expired cached idempotent response for matching user", async () => {
   let createCalls = 0;
+
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        gateway: "stripe",
+        courseId: 1,
+        amount: 49900,
+        currency: "inr",
+      }),
+    )
+    .digest("hex");
+
   Payment.findOne = async ({ where }) => {
-    assert.deepEqual(where, { idempotencyKey: "stable-key" });
-    return {
+    assert.deepEqual(where, {
       userId: "user-1",
-      cachedResponse: { url: "https://checkout.test/session", paymentId: "pay-1" },
+      gateway: "stripe",
+      idempotencyKey: "stable-key",
+    });
+
+    return {
+      id: "pay-1",
+      userId: "user-1",
+      requestHash,
+      status: "processing",
+      cachedResponse: {
+        url: "https://checkout.test/session",
+        paymentId: "pay-1",
+      },
       cacheExpiresAt: new Date(Date.now() + 60_000),
     };
   };
+
   Payment.create = async () => {
     createCalls += 1;
   };
-  let res = await request("/api/payment/create-checkout-session", {
-    method: "POST",
-    body: { course: { id: 1, title: "Course", priceValue: 100 }, idempotencyKey: "stable-key" },
-  });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { url: "https://checkout.test/session", paymentId: "pay-1" });
-  assert.equal(createCalls, 0);
 
-  // Cross-user idempotency key reuse is rejected
+  const res = await request("/api/payment/create-checkout-session", {
+    method: "POST",
+    body: {
+      course: { id: 1, title: "Course", priceValue: 100 },
+      idempotencyKey: "stable-key",
+    },
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    url: "https://checkout.test/session",
+    paymentId: "pay-1",
+  });
+  assert.equal(createCalls, 0);
+});
+
+test("Stripe checkout rejects reuse of an idempotency key for a different request", async () => {
   Payment.findOne = async () => ({
-    userId: "other-user",
-    cachedResponse: { url: "https://checkout.test/session", paymentId: "pay-1" },
+    id: "pay-existing",
+    requestHash: "different-request-hash",
+    status: "processing",
+    cachedResponse: {},
     cacheExpiresAt: new Date(Date.now() + 60_000),
   });
-  res = await request("/api/payment/create-checkout-session", {
+
+  const res = await request("/api/payment/create-checkout-session", {
+    method: "POST",
+    body: {
+      course: { id: 1, title: "Course", priceValue: 100 },
+      idempotencyKey: "stable-key",
+    },
+  });
+
+  assert.equal(res.status, 409);
+  const data = await res.json();
+  assert.equal(data.error.code, "IDEMPOTENCY_CONFLICT");
+});
+test("Stripe idempotency keys are isolated between users", async () => {
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        gateway: "stripe",
+        courseId: 1,
+        amount: 49900,
+        currency: "inr",
+      }),
+    )
+    .digest("hex");
+
+  const lookupUsers = [];
+  let createCalls = 0;
+
+  Payment.findOne = async ({ where }) => {
+    lookupUsers.push(where.userId);
+
+    // Only user-1 has an existing payment with this key.
+    if (where.userId === "user-1") {
+      return {
+        id: "payment-user-1",
+        userId: "user-1",
+        requestHash,
+        status: "processing",
+        cachedResponse: {
+          url: "https://checkout.test/user-1",
+          paymentId: "payment-user-1",
+        },
+        cacheExpiresAt: new Date(Date.now() + 60_000),
+      };
+    }
+
+    return null;
+  };
+
+  Payment.create = async (data) => {
+    createCalls += 1;
+    assert.equal(data.userId, "user-2");
+
+    return {
+      id: "payment-user-2",
+      stripeIdempotencyKey: data.stripeIdempotencyKey,
+      async update() {},
+    };
+  };
+
+  paymentGatewayServices.createStripeCheckoutSession = async () => ({
+    id: "session-user-2",
+    url: "https://checkout.test/user-2",
+  });
+
+  const body = {
+    course: { id: 1, title: "Course", priceValue: 499 },
+    idempotencyKey: "shared-key",
+  };
+
+  const firstResponse = await request("/api/payment/create-checkout-session", {
     userId: "user-1",
     method: "POST",
-    body: { course: { id: 1, title: "Course", priceValue: 100 }, idempotencyKey: "stable-key" },
+    body,
   });
-  assert.equal(res.status, 403);
-  assert.deepEqual(await res.json(), {
-    success: false,
-    error: { code: "FORBIDDEN", message: "Unauthorized idempotency key", details: [] },
+
+  const secondResponse = await request("/api/payment/create-checkout-session", {
+    userId: "user-2",
+    method: "POST",
+    body,
   });
+
+  assert.equal(firstResponse.status, 200);
+  assert.equal(secondResponse.status, 200);
+
+  assert.deepEqual(await firstResponse.json(), {
+    url: "https://checkout.test/user-1",
+    paymentId: "payment-user-1",
+  });
+
+  assert.deepEqual(await secondResponse.json(), {
+    url: "https://checkout.test/user-2",
+    paymentId: "payment-user-2",
+  });
+
+  assert.deepEqual(lookupUsers, ["user-1", "user-2"]);
+  assert.equal(createCalls, 1);
+});
+test("Stripe rejects a duplicate request while payment is in progress", async () => {
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        gateway: "stripe",
+        courseId: 1,
+        amount: 49900,
+        currency: "inr",
+      }),
+    )
+    .digest("hex");
+
+  let createCalls = 0;
+  let gatewayCalls = 0;
+
+  Payment.findOne = async () => ({
+    id: "payment-in-progress",
+    userId: "user-1",
+    requestHash,
+    status: "initiated",
+    cachedResponse: {},
+    cacheExpiresAt: new Date(Date.now() + 60_000),
+  });
+
+  Payment.create = async () => {
+    createCalls += 1;
+  };
+
+  paymentGatewayServices.createStripeCheckoutSession = async () => {
+    gatewayCalls += 1;
+  };
+
+  const res = await request("/api/payment/create-checkout-session", {
+    method: "POST",
+    body: {
+      course: { id: 1, title: "Course", priceValue: 499 },
+      idempotencyKey: "in-progress-stripe",
+    },
+  });
+
+  assert.equal(res.status, 409);
+
+  const data = await res.json();
+  assert.equal(data.error.code, "PAYMENT_IN_PROGRESS");
+
+  assert.equal(createCalls, 0);
+  assert.equal(gatewayCalls, 0);
+});
+
+test("Stripe concurrent requests with the same key create only one payment", async () => {
+  let lookupCount = 0;
+  let releaseLookups;
+  const lookupsReady = new Promise((resolve) => {
+    releaseLookups = resolve;
+  });
+
+  let paymentRow = null;
+  let createCalls = 0;
+  let gatewayCalls = 0;
+
+  Payment.findOne = async () => {
+    lookupCount++;
+
+    if (lookupCount <= 2) {
+      if (lookupCount === 2) releaseLookups();
+      await lookupsReady;
+      return null;
+    }
+
+    return paymentRow;
+  };
+
+  Payment.create = async (data) => {
+    createCalls++;
+
+    if (paymentRow) {
+      const error = new Error("Duplicate idempotency key");
+      error.name = "SequelizeUniqueConstraintError";
+      throw error;
+    }
+
+    paymentRow = {
+      id: "concurrent-stripe-payment",
+      ...data,
+      status: "initiated",
+      cachedResponse: {},
+      async update(values) {
+        Object.assign(this, values);
+      },
+    };
+
+    return paymentRow;
+  };
+
+  paymentGatewayServices.createStripeCheckoutSession = async () => {
+    gatewayCalls++;
+    return {
+      id: "stripe-session",
+      url: "https://checkout.test/concurrent",
+    };
+  };
+
+  const body = {
+    course: { id: 1, title: "Course", priceValue: 499 },
+    idempotencyKey: "concurrent-stripe-key",
+  };
+
+  const responses = await Promise.all([
+    request("/api/payment/create-checkout-session", {
+      method: "POST",
+      body,
+    }),
+    request("/api/payment/create-checkout-session", {
+      method: "POST",
+      body,
+    }),
+  ]);
+
+  const statuses = responses.map((response) => response.status);
+
+  assert.ok(statuses.every((status) => status === 200 || status === 409));
+  assert.ok(statuses.some((status) => status === 200));
+  assert.equal(createCalls, 2);
+  assert.equal(gatewayCalls, 1);
 });
 
 test("Razorpay order rejects invalid course data, missing idempotency keys, and unpublished courses", async () => {
@@ -307,38 +557,295 @@ test("Razorpay order rejects invalid course data, missing idempotency keys, and 
   });
 });
 
-test("Razorpay order returns a cached idempotent response for matching user, rejects other users", async () => {
+test("Razorpay order returns a cached idempotent response for matching user", async () => {
   let createCalls = 0;
-  Payment.findOne = async () => ({
-    userId: "user-1",
-    cachedResponse: { orderId: "order-1", amount: 10000, currency: "INR", paymentId: "payment-1" },
-  });
+
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        gateway: "razorpay",
+        courseId: 1,
+        amount: 49900,
+        currency: "INR",
+      }),
+    )
+    .digest("hex");
+
+  Payment.findOne = async ({ where }) => {
+    assert.deepEqual(where, {
+      userId: "user-1",
+      gateway: "razorpay",
+      idempotencyKey: "stable-key",
+    });
+
+    return {
+      id: "payment-1",
+      userId: "user-1",
+      gateway: "razorpay",
+      requestHash,
+      status: "processing",
+      cachedResponse: {
+        orderId: "order-1",
+        amount: 49900,
+        currency: "INR",
+        paymentId: "payment-1",
+      },
+      cacheExpiresAt: new Date(Date.now() + 60_000),
+    };
+  };
+
   Payment.create = async () => {
     createCalls += 1;
   };
-  let res = await request("/api/payment/razorpay/create-order", {
+
+  const res = await request("/api/payment/razorpay/create-order", {
     method: "POST",
-    body: { course: { id: 1, title: "Course", priceValue: 100 }, idempotencyKey: "stable-key" },
+    body: {
+      course: { id: 1, title: "Course", priceValue: 100 },
+      idempotencyKey: "stable-key",
+    },
   });
+
   assert.equal(res.status, 200);
   assert.equal((await res.json()).orderId, "order-1");
   assert.equal(createCalls, 0);
+});
 
-  // Cross-user idempotency key reuse is rejected
+test("Razorpay rejects reuse of an idempotency key for a different request", async () => {
   Payment.findOne = async () => ({
-    userId: "other-user",
-    cachedResponse: { orderId: "order-1", amount: 10000, currency: "INR", paymentId: "payment-1" },
+    id: "payment-existing",
+    requestHash: "different-request-hash",
+    status: "processing",
+    cachedResponse: {},
+    cacheExpiresAt: new Date(Date.now() + 60_000),
   });
-  res = await request("/api/payment/razorpay/create-order", {
+
+  const res = await request("/api/payment/razorpay/create-order", {
+    method: "POST",
+    body: {
+      course: { id: 9, title: "Razorpay Course", priceValue: 250 },
+      idempotencyKey: "stable-key",
+    },
+  });
+
+  assert.equal(res.status, 409);
+  const data = await res.json();
+  assert.equal(data.error.code, "IDEMPOTENCY_CONFLICT");
+});
+test("Razorpay idempotency keys are isolated between users", async () => {
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        gateway: "razorpay",
+        courseId: 9,
+        amount: 25000,
+        currency: "INR",
+      }),
+    )
+    .digest("hex");
+
+  const lookupUsers = [];
+  let createCalls = 0;
+
+  Payment.findOne = async ({ where }) => {
+    lookupUsers.push(where.userId);
+
+    // Only user-1 has an existing payment with this key.
+    if (where.userId === "user-1") {
+      return {
+        id: "payment-user-1",
+        userId: "user-1",
+        requestHash,
+        status: "processing",
+        cachedResponse: {
+          orderId: "order-user-1",
+          amount: 25000,
+          currency: "INR",
+          paymentId: "payment-user-1",
+        },
+        cacheExpiresAt: new Date(Date.now() + 60_000),
+      };
+    }
+
+    return null;
+  };
+
+  Payment.create = async (data) => {
+    createCalls += 1;
+    assert.equal(data.userId, "user-2");
+
+    return {
+      id: "payment-user-2",
+      async update() {},
+    };
+  };
+
+  paymentGatewayServices.createRazorpayOrder = async (options) => ({
+    id: "order-user-2",
+    amount: options.amount,
+    currency: options.currency,
+  });
+
+  const body = {
+    course: { id: 9, title: "Razorpay Course", priceValue: 250 },
+    idempotencyKey: "shared-key",
+  };
+
+  const firstResponse = await request("/api/payment/razorpay/create-order", {
     userId: "user-1",
     method: "POST",
-    body: { course: { id: 1, title: "Course", priceValue: 100 }, idempotencyKey: "stable-key" },
+    body,
   });
-  assert.equal(res.status, 403);
-  assert.deepEqual(await res.json(), {
-    success: false,
-    error: { code: "FORBIDDEN", message: "Unauthorized idempotency key", details: [] },
+
+  const secondResponse = await request("/api/payment/razorpay/create-order", {
+    userId: "user-2",
+    method: "POST",
+    body,
   });
+
+  assert.equal(firstResponse.status, 200);
+  assert.equal(secondResponse.status, 200);
+
+  const firstData = await firstResponse.json();
+  const secondData = await secondResponse.json();
+
+  assert.equal(firstData.orderId, "order-user-1");
+  assert.equal(firstData.paymentId, "payment-user-1");
+
+  assert.equal(secondData.orderId, "order-user-2");
+  assert.equal(secondData.paymentId, "payment-user-2");
+
+  assert.deepEqual(lookupUsers, ["user-1", "user-2"]);
+  assert.equal(createCalls, 1);
+});
+test("Razorpay rejects a duplicate request while payment is in progress", async () => {
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        gateway: "razorpay",
+        courseId: 9,
+        amount: 25000,
+        currency: "INR",
+      }),
+    )
+    .digest("hex");
+
+  let createCalls = 0;
+  let gatewayCalls = 0;
+
+  Payment.findOne = async () => ({
+    id: "payment-in-progress",
+    userId: "user-1",
+    requestHash,
+    status: "initiated",
+    cachedResponse: {},
+    cacheExpiresAt: new Date(Date.now() + 60_000),
+  });
+
+  Payment.create = async () => {
+    createCalls += 1;
+  };
+
+  paymentGatewayServices.createRazorpayOrder = async () => {
+    gatewayCalls += 1;
+  };
+
+  const res = await request("/api/payment/razorpay/create-order", {
+    method: "POST",
+    body: {
+      course: { id: 9, title: "Razorpay Course", priceValue: 250 },
+      idempotencyKey: "in-progress-razorpay",
+    },
+  });
+
+  assert.equal(res.status, 409);
+
+  const data = await res.json();
+  assert.equal(data.error.code, "PAYMENT_IN_PROGRESS");
+
+  assert.equal(createCalls, 0);
+  assert.equal(gatewayCalls, 0);
+});
+
+test("Razorpay concurrent requests with the same key create only one order", async () => {
+  let lookupCount = 0;
+  let releaseLookups;
+  const lookupsReady = new Promise((resolve) => {
+    releaseLookups = resolve;
+  });
+
+  let paymentRow = null;
+  let createCalls = 0;
+  let gatewayCalls = 0;
+
+  Payment.findOne = async () => {
+    lookupCount++;
+
+    if (lookupCount <= 2) {
+      if (lookupCount === 2) releaseLookups();
+      await lookupsReady;
+      return null;
+    }
+
+    return paymentRow;
+  };
+
+  Payment.create = async (data) => {
+    createCalls++;
+
+    if (paymentRow) {
+      const error = new Error("Duplicate idempotency key");
+      error.name = "SequelizeUniqueConstraintError";
+      throw error;
+    }
+
+    paymentRow = {
+      id: "concurrent-razorpay-payment",
+      ...data,
+      status: "initiated",
+      cachedResponse: {},
+      async update(values) {
+        Object.assign(this, values);
+      },
+    };
+
+    return paymentRow;
+  };
+
+  paymentGatewayServices.createRazorpayOrder = async (options) => {
+    gatewayCalls++;
+    return {
+      id: "razorpay-concurrent-order",
+      amount: options.amount,
+      currency: options.currency,
+    };
+  };
+
+  const body = {
+    course: { id: 9, title: "Razorpay Course", priceValue: 250 },
+    idempotencyKey: "concurrent-razorpay-key",
+  };
+
+  const responses = await Promise.all([
+    request("/api/payment/razorpay/create-order", {
+      method: "POST",
+      body,
+    }),
+    request("/api/payment/razorpay/create-order", {
+      method: "POST",
+      body,
+    }),
+  ]);
+
+  const statuses = responses.map((response) => response.status);
+
+  assert.ok(statuses.every((status) => status === 200 || status === 409));
+  assert.ok(statuses.some((status) => status === 200));
+  assert.equal(createCalls, 2);
+  assert.equal(gatewayCalls, 1);
 });
 
 test("Razorpay verification rejects missing parameters and invalid signatures before any transaction", async () => {
@@ -372,17 +879,20 @@ test("Stripe checkout creates and updates a payment using the authenticated user
   let createdData;
   let updatedData;
   let stripeOptions;
+  let stripeIdempotencyKey;
   Payment.create = async (data) => {
     createdData = data;
     return {
       id: "payment-1",
+      stripeIdempotencyKey: data.stripeIdempotencyKey,
       async update(update) {
         updatedData = update;
       },
     };
   };
-  paymentGatewayServices.createStripeCheckoutSession = async (options) => {
+  paymentGatewayServices.createStripeCheckoutSession = async (options, key) => {
     stripeOptions = options;
+    stripeIdempotencyKey = key;
     return { id: "session-1", url: "https://checkout.test/session-1" };
   };
   const res = await request("/api/payment/create-checkout-session", {
@@ -405,6 +915,7 @@ test("Stripe checkout creates and updates a payment using the authenticated user
   assert.equal(stripeOptions.metadata.paymentId, "payment-1");
   assert.equal(updatedData.status, "processing");
   assert.equal(updatedData.stripeSessionId, "session-1");
+  assert.equal(stripeIdempotencyKey, createdData.stripeIdempotencyKey);
 });
 
 test("Stripe gateway failure returns 500 after payment creation and marks payment failed", async () => {
@@ -490,10 +1001,21 @@ test("Regression: failed payment row with empty cachedResponse is not served as 
     userId: "user-1",
     courseId: 7,
     courseTitle: "Course",
-    amount: 10000,
+    amount: 49900,
     currency: "inr",
     status: "failed",
     gateway: "stripe",
+    requestHash: crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify({
+          gateway: "stripe",
+          courseId: 7,
+          amount: 49900,
+          currency: "inr",
+        }),
+      )
+      .digest("hex"),
     cachedResponse: {},
     cacheExpiresAt: new Date(Date.now() + 60_000),
     transitions: [],
@@ -505,7 +1027,20 @@ test("Regression: failed payment row with empty cachedResponse is not served as 
     },
   };
 
+  let retryUpdate;
+
   Payment.findOne = async () => failedRow;
+
+  Payment.update = async (values, options) => {
+    retryUpdate = { values, options };
+    Object.assign(failedRow, values);
+    return [1];
+  };
+
+  Payment.findByPk = async (id) => {
+    assert.equal(id, failedRow.id);
+    return failedRow;
+  };
   paymentGatewayServices.createStripeCheckoutSession = async () => ({
     id: "sess-retry-1",
     url: "https://checkout.test/sess-retry-1",
@@ -525,7 +1060,11 @@ test("Regression: failed payment row with empty cachedResponse is not served as 
     url: "https://checkout.test/sess-retry-1",
     paymentId: "pay-retry-1",
   });
-  assert.deepEqual(failedRow.transitions, ["initiated", "processing"]);
+  assert.equal(retryUpdate.options.where.status, "failed");
+  assert.equal(retryUpdate.options.where.userId, "user-1");
+  assert.equal(retryUpdate.options.where.gateway, "stripe");
+  assert.equal(typeof retryUpdate.values.stripeIdempotencyKey, "string");
+  assert.deepEqual(failedRow.transitions, ["processing"]);
   assert.equal(failedRow.status, "processing");
 });
 
