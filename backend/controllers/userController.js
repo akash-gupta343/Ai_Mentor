@@ -23,6 +23,7 @@ import {
   UnauthorizedError,
   forwardError,
 } from "../utils/error.js";
+import { accountExportManager } from "../utils/accountDataExport.js";
 
 // Centralized logic moved to userUtils.js
 
@@ -818,6 +819,84 @@ const completeProfile = async (req, res, next) => {
   }
 };
 
+// Request an authenticated account data export job
+const requestDataExport = async (req, res, next) => {
+  try {
+    if (!req.user?.id) {
+      return forwardError(next, res, new UnauthorizedError("Not authorized"));
+    }
+
+    const job = await accountExportManager.requestExport(req.user.id);
+    return res.status(202).json({
+      success: true,
+      message: "Account data export started",
+      job,
+    });
+  } catch (error) {
+    return forwardError(next, res, error);
+  }
+};
+
+// Get the authenticated user's latest account data export job
+const getLatestDataExport = async (req, res, next) => {
+  try {
+    if (!req.user?.id) {
+      return forwardError(next, res, new UnauthorizedError("Not authorized"));
+    }
+
+    const job = await accountExportManager.getLatestUserJob(req.user.id);
+    return res.status(200).json({
+      success: true,
+      job,
+    });
+  } catch (error) {
+    return forwardError(next, res, error);
+  }
+};
+
+// Poll status/progress of a specific export job owned by the authenticated user
+const getDataExportStatus = async (req, res, next) => {
+  try {
+    if (!req.user?.id) {
+      return forwardError(next, res, new UnauthorizedError("Not authorized"));
+    }
+
+    const job = await accountExportManager.getJobStatus(req.params.jobId, req.user.id);
+    return res.status(200).json({
+      success: true,
+      job,
+    });
+  } catch (error) {
+    return forwardError(next, res, error);
+  }
+};
+
+// Download a non-expired export archive using auth + short-lived signed token
+const downloadDataExport = async (req, res, next) => {
+  try {
+    if (!req.user?.id) {
+      return forwardError(next, res, new UnauthorizedError("Not authorized"));
+    }
+
+    const token = typeof req.query?.token === "string" ? req.query.token : "";
+    const fileInfo = await accountExportManager.getDownloadFile(
+      req.params.jobId,
+      req.user.id,
+      token,
+    );
+    const payload = await fs.promises.readFile(fileInfo.filePath);
+
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileInfo.fileName}"`);
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    return res.status(200).send(payload);
+  } catch (error) {
+    return forwardError(next, res, error);
+  }
+};
+
 // EXPORTS
 export {
   getUserProfile,
@@ -832,4 +911,8 @@ export {
   deleteAccount,
   changePassword,
   completeProfile,
+  requestDataExport,
+  getLatestDataExport,
+  getDataExportStatus,
+  downloadDataExport,
 };

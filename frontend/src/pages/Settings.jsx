@@ -1,5 +1,5 @@
 // frontend/src/pages/Settings.jsx
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -21,6 +21,10 @@ import {
   Monitor,
   RefreshCw,
   LogOut,
+  Download,
+  Clock,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import axios from "axios";
 import Preferences from "../components/Preferences";
@@ -31,7 +35,12 @@ import i18n from "../i18n/index.js";
 import FloatingAssistant from "../components/common/FloatingAssistant.jsx";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import Modal from "../components/common/Modal";
-import API_BASE_URL from "../lib/api";
+import API_BASE_URL, {
+  requestAccountDataExport,
+  getLatestAccountDataExport,
+  getAccountDataExportStatus,
+  downloadAccountDataExport,
+} from "../lib/api";
 import { getErrorMessage } from "../lib/errorHandling.js";
 
 const resolveAvatarUrl = (avatarUrl) => {
@@ -64,6 +73,12 @@ const NAV_KEYS = [
   { icon: Sparkles, key: "preferences", labelKey: "preferences.nav_title" },
   { icon: Palette, key: "appearance", labelKey: "settings.nav.appearance" },
   { icon: Globe, key: "language", labelKey: "settings.nav.language" },
+  {
+    icon: Download,
+    key: "data_export",
+    labelKey: "settings.nav.data_export",
+    fallbackLabel: "Account Data Export",
+  },
   {
     icon: UserX,
     key: "delete_account",
@@ -160,7 +175,9 @@ function MobileSettingsDrawer({ open, onClose, onSelect, t }) {
                 <span
                   className={`flex-1 font-semibold text-[15px] font-sans ${isDanger ? "text-red-500" : "text-main"}`}
                 >
-                  {t(item.labelKey)}
+                  {item.fallbackLabel
+                    ? t(item.labelKey, { defaultValue: item.fallbackLabel })
+                    : t(item.labelKey)}
                 </span>
                 <ChevronRight className="w-4 h-4 text-muted opacity-40" />
               </button>
@@ -298,6 +315,139 @@ export default function Settings() {
   const [sessionsError, setSessionsError] = useState("");
   const [sessionToRevoke, setSessionToRevoke] = useState(null);
   const [revokingSessionId, setRevokingSessionId] = useState(null);
+  const [exportJob, setExportJob] = useState(null);
+  const [exportLoading, setExportLoading] = useState(false);
+  const [exportDownloading, setExportDownloading] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const exportPollTimerRef = useRef(null);
+  const exportHistoryLoadedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (exportPollTimerRef.current) {
+        clearTimeout(exportPollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const stopExportPolling = useCallback(() => {
+    if (exportPollTimerRef.current) {
+      clearTimeout(exportPollTimerRef.current);
+      exportPollTimerRef.current = null;
+    }
+  }, []);
+
+  const pollExportJob = useCallback(
+    (jobId) => {
+      stopExportPolling();
+      const tick = async () => {
+        try {
+          const data = await getAccountDataExportStatus(jobId);
+          const nextJob = data?.job || null;
+          setExportJob(nextJob);
+          if (nextJob?.status === "failed") {
+            setExportError(nextJob.error || "Account data export failed. Please try again.");
+            return;
+          }
+          if (nextJob?.status === "expired") {
+            setExportError("This export link has expired. Request a new export to download.");
+            return;
+          }
+          if (nextJob?.status === "pending" || nextJob?.status === "processing") {
+            exportPollTimerRef.current = setTimeout(tick, 800);
+          }
+        } catch (err) {
+          setExportError(
+            getErrorMessage(err, "Unable to check export progress. You can retry checking status."),
+          );
+        }
+      };
+      exportPollTimerRef.current = setTimeout(tick, 500);
+    },
+    [stopExportPolling],
+  );
+
+  useEffect(() => {
+    const isExportPanelOpen = activeSetting === "data_export" || mobileModalKey === "data_export";
+    if (!user || !isExportPanelOpen || exportHistoryLoadedRef.current) return;
+    exportHistoryLoadedRef.current = true;
+    getLatestAccountDataExport()
+      .then((data) => {
+        if (data?.job) {
+          setExportJob(data.job);
+          if (data.job.status === "pending" || data.job.status === "processing") {
+            pollExportJob(data.job.id);
+          }
+        }
+      })
+      .catch((err) => {
+        setExportError(getErrorMessage(err, "Failed to load previous export status."));
+      });
+  }, [user, activeSetting, mobileModalKey, pollExportJob]);
+
+  const handleRequestDataExport = async () => {
+    stopExportPolling();
+    setExportError("");
+    setExportLoading(true);
+    try {
+      const data = await requestAccountDataExport();
+      const createdJob = data?.job || null;
+      setExportJob(createdJob);
+      if (createdJob?.status === "pending" || createdJob?.status === "processing") {
+        pollExportJob(createdJob.id);
+      } else if (createdJob?.status === "ready") {
+        toast.success("Your account data export is ready to download.");
+      }
+    } catch (err) {
+      const message = getErrorMessage(
+        err,
+        "Failed to start account data export. Please try again.",
+      );
+      setExportError(message);
+      toast.error(message);
+    } finally {
+      setExportLoading(false);
+    }
+  };
+
+  const handleDownloadDataExport = async () => {
+    if (!exportJob?.downloadUrl || exportDownloading) return;
+    setExportError("");
+    setExportDownloading(true);
+    try {
+      const { blob, filename } = await downloadAccountDataExport(exportJob.downloadUrl);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename || "account-data-export.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      toast.success("Account data export downloaded.");
+    } catch (err) {
+      if (err?.code === "EXPORT_EXPIRED" || err?.status === 410) {
+        setExportJob((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: "expired",
+                downloadUrl: null,
+                step: "Export link expired",
+              }
+            : prev,
+        );
+      }
+      const message = getErrorMessage(
+        err,
+        "Failed to download account data export. Please try again.",
+      );
+      setExportError(message);
+      toast.error(message);
+    } finally {
+      setExportDownloading(false);
+    }
+  };
 
   /* handlers */
   const finishAccountDeletion = () => {
@@ -1541,6 +1691,191 @@ export default function Settings() {
     </div>
   );
 
+  const DataExportPanel = () => {
+    const isProcessing = exportJob?.status === "pending" || exportJob?.status === "processing";
+    const isReady = exportJob?.status === "ready" && Boolean(exportJob?.downloadUrl);
+    const isExpired = exportJob?.status === "expired";
+    const isFailed = exportJob?.status === "failed";
+    const progressValue = Math.max(0, Math.min(100, Number(exportJob?.progress ?? 0)));
+    const formattedSize =
+      typeof exportJob?.sizeBytes === "number"
+        ? exportJob.sizeBytes >= 1024
+          ? `${(exportJob.sizeBytes / 1024).toFixed(1)} KB`
+          : `${exportJob.sizeBytes} B`
+        : null;
+
+    return (
+      <div className="w-full max-w-5xl">
+        <div className="hidden lg:block mb-8">
+          <h1 className="text-2xl font-extrabold tracking-tight text-main mb-2">
+            Account Data Export
+          </h1>
+          <p className="max-w-2xl text-sm leading-6 text-muted">
+            Download a portable JSON copy of your personal profile, learning progress, preferences,
+            and activity.
+          </p>
+        </div>
+
+        <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+          <div className="border-b border-border bg-gradient-to-r from-[#3867D6]/10 via-transparent to-emerald-500/10 px-5 py-5 sm:px-6 md:px-8">
+            <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#3867D6] dark:text-[#7FA7FF]">
+              Privacy & Portability
+            </p>
+            <h2 className="mt-1 text-xl font-extrabold tracking-tight text-main">
+              Export your learner data securely
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-muted">
+              Generated archives are scoped strictly to your account and protected with
+              authenticated, short-lived download links that expire automatically after 15 minutes.
+            </p>
+          </div>
+
+          <div className="space-y-6 p-5 sm:p-6 md:p-8">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-border bg-canvas-alt p-4">
+                <h3 className="text-sm font-extrabold text-main">Included in export</h3>
+                <ul className="mt-2 space-y-1.5 text-xs leading-5 text-muted">
+                  <li>Profile details, account settings, and study analytics</li>
+                  <li>Enrolled courses, lesson progress, and flashcard decks</li>
+                  <li>Learning preferences, calendar tasks, and notifications</li>
+                  <li>Your own community posts, course feedback, and payment summaries</li>
+                </ul>
+              </div>
+              <div className="rounded-xl border border-border bg-canvas-alt p-4">
+                <h3 className="text-sm font-extrabold text-main">Excluded for your security</h3>
+                <ul className="mt-2 space-y-1.5 text-xs leading-5 text-muted">
+                  <li>Passwords, password reset tokens, and OAuth provider IDs</li>
+                  <li>Session tokens, API keys, and authentication secrets</li>
+                  <li>Payment gateway session IDs and provider credentials</li>
+                  <li>Any data or interactions belonging to other learners</li>
+                </ul>
+              </div>
+            </div>
+
+            {exportError && (
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-900/20 dark:text-red-300"
+              >
+                <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0" />
+                <div className="flex-1">
+                  <p className="font-bold">Export attention needed</p>
+                  <p className="mt-0.5 text-xs leading-5">{exportError}</p>
+                </div>
+                {exportJob?.id && isProcessing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportError("");
+                      pollExportJob(exportJob.id);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-50 dark:border-red-500/40 dark:bg-slate-900 dark:text-red-300"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Retry status
+                  </button>
+                )}
+              </div>
+            )}
+
+            {exportJob && (
+              <div className="rounded-xl border border-border bg-canvas-alt p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    {isReady ? (
+                      <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                    ) : isFailed || isExpired ? (
+                      <AlertCircle className="h-5 w-5 text-amber-500" />
+                    ) : (
+                      <Clock className="h-5 w-5 text-[#3867D6]" />
+                    )}
+                    <div>
+                      <p className="text-sm font-extrabold text-main">
+                        {exportJob.step || "Preparing export"}
+                      </p>
+                      <p className="text-xs text-muted">
+                        Status:{" "}
+                        <span className="font-bold capitalize text-main">{exportJob.status}</span>
+                        {formattedSize ? ` • ${formattedSize}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-main">
+                    {progressValue}%
+                  </span>
+                </div>
+
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-border">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      isFailed
+                        ? "bg-red-500"
+                        : isExpired
+                          ? "bg-amber-500"
+                          : isReady
+                            ? "bg-emerald-500"
+                            : "bg-[#3867D6]"
+                    }`}
+                    style={{ width: `${progressValue}%` }}
+                  />
+                </div>
+
+                {isReady && exportJob.expiresAt && (
+                  <p className="text-xs text-muted">
+                    Link valid until{" "}
+                    <span className="font-semibold text-main">
+                      {new Date(exportJob.expiresAt).toLocaleString()}
+                    </span>
+                    . After expiration, you must request a new export.
+                  </p>
+                )}
+
+                {isExpired && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    This download link has expired and can no longer be used. Request a new export
+                    below.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col-reverse justify-end gap-3 border-t border-border bg-card px-5 py-4 sm:flex-row sm:px-6 md:px-8">
+            <button
+              type="button"
+              onClick={handleRequestDataExport}
+              disabled={exportLoading || isProcessing}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 text-sm font-bold text-main transition hover:bg-canvas-alt disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${exportLoading || isProcessing ? "animate-spin" : ""}`}
+              />
+              {exportLoading
+                ? "Starting export..."
+                : isProcessing
+                  ? "Generating export..."
+                  : exportJob
+                    ? "Request New Export"
+                    : "Request Data Export"}
+            </button>
+
+            {isReady && (
+              <button
+                type="button"
+                onClick={handleDownloadDataExport}
+                disabled={exportDownloading}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#3867D6] px-6 text-sm font-bold text-white transition hover:bg-[#315BC0] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" />
+                {exportDownloading ? "Downloading..." : "Download Export (.json)"}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderPanel = (key, scope) => {
     switch (key) {
       case "profile":
@@ -1580,6 +1915,9 @@ export default function Settings() {
 
       case "language":
         return LanguagePanel(scope);
+
+      case "data_export":
+        return DataExportPanel();
 
       case "contactus":
         return ContactPanel(scope);
@@ -1624,10 +1962,13 @@ export default function Settings() {
             <div className="rounded-xl border border-border bg-card px-4 py-3 text-right shadow-sm">
               <p className="text-xs font-bold uppercase tracking-wide text-muted">Active section</p>
               <p className="mt-1 text-sm font-extrabold text-main">
-                {t(
-                  NAV_KEYS.find((item) => item.key === activeSetting)?.labelKey ||
-                    "settings.profile.title",
-                )}
+                {(() => {
+                  const activeNav = NAV_KEYS.find((item) => item.key === activeSetting);
+                  if (!activeNav) return t("settings.profile.title");
+                  return activeNav.fallbackLabel
+                    ? t(activeNav.labelKey, { defaultValue: activeNav.fallbackLabel })
+                    : t(activeNav.labelKey);
+                })()}
               </p>
             </div>
           </header>
@@ -1668,7 +2009,11 @@ export default function Settings() {
                         <Icon
                           className={`h-4 w-4 ${activeSetting === item.key ? "text-[#3867D6] dark:text-[#7FA7FF]" : item.key === "delete_account" ? "text-red-500" : "text-[#3867D6]"}`}
                         />
-                        <span className="text-sm font-bold">{t(item.labelKey)}</span>
+                        <span className="text-sm font-bold">
+                          {item.fallbackLabel
+                            ? t(item.labelKey, { defaultValue: item.fallbackLabel })
+                            : t(item.labelKey)}
+                        </span>
                       </button>
                     );
                   })}
@@ -1718,7 +2063,13 @@ export default function Settings() {
         open={mobileModalOpen}
         onBack={backToDrawer}
         onClose={closeMobileModal}
-        title={activeMobileNav ? t(activeMobileNav.labelKey) : ""}
+        title={
+          activeMobileNav
+            ? activeMobileNav.fallbackLabel
+              ? t(activeMobileNav.labelKey, { defaultValue: activeMobileNav.fallbackLabel })
+              : t(activeMobileNav.labelKey)
+            : ""
+        }
       >
         {mobileModalKey && renderPanel(mobileModalKey, "mobile")}
       </MobileModal>

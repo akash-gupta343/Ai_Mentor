@@ -158,4 +158,77 @@ axios.interceptors.response.use(
   },
 );
 
+const parseJsonResponse = async (response) => {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text };
+  }
+};
+
+const extractDownloadFilename = (contentDisposition) => {
+  if (!contentDisposition || typeof contentDisposition !== "string") {
+    return "account-data-export.json";
+  }
+  const match = /filename="?([^";\n]+)"?/i.exec(contentDisposition);
+  return match?.[1]?.trim() || "account-data-export.json";
+};
+
+const toApiError = (response, payload, fallbackMessage) => {
+  const normalized = normalizeApiError(
+    { response: { status: response.status, data: payload } },
+    fallbackMessage,
+  );
+  const error = new Error(normalized.message);
+  error.code = normalized.code;
+  error.status = normalized.status;
+  error.details = normalized.details;
+  return error;
+};
+
+export const requestAccountDataExport = async () => {
+  const response = await apiFetch("/api/users/data-export", { method: "POST" });
+  const payload = await parseJsonResponse(response);
+  if (!response.ok) {
+    throw toApiError(response, payload, "Failed to start account data export.");
+  }
+  return payload;
+};
+
+export const getLatestAccountDataExport = async () => {
+  const response = await apiFetch("/api/users/data-export", { method: "GET" });
+  const payload = await parseJsonResponse(response);
+  if (!response.ok) {
+    throw toApiError(response, payload, "Failed to fetch account data export status.");
+  }
+  return payload;
+};
+
+export const getAccountDataExportStatus = async (jobId) => {
+  const response = await apiFetch(`/api/users/data-export/${encodeURIComponent(jobId)}`, {
+    method: "GET",
+  });
+  const payload = await parseJsonResponse(response);
+  if (!response.ok) {
+    throw toApiError(response, payload, "Failed to check account data export status.");
+  }
+  return payload;
+};
+
+export const downloadAccountDataExport = async (downloadUrl) => {
+  if (typeof downloadUrl !== "string" || !downloadUrl.startsWith("/api/users/data-export/")) {
+    throw new Error("Invalid export download URL.");
+  }
+  const response = await apiFetch(downloadUrl, { method: "GET" });
+  if (!response.ok) {
+    const payload = await parseJsonResponse(response);
+    throw toApiError(response, payload, "Failed to download account data export.");
+  }
+  const blob = await response.blob();
+  const filename = extractDownloadFilename(response.headers?.get?.("Content-Disposition"));
+  return { blob, filename };
+};
+
 export default API_BASE_URL;

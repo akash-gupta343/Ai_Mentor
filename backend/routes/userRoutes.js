@@ -26,6 +26,10 @@ import {
   deleteAccount,
   changePassword,
   completeProfile,
+  requestDataExport,
+  getLatestDataExport,
+  getDataExportStatus,
+  downloadDataExport,
 } from "../controllers/userController.js";
 import crypto from "crypto";
 
@@ -111,5 +115,10 @@ router
 router.post("/remove-course", protect, admin, validate(removeCourseSchema), removePurchasedCourse);
 
 router.delete("/delete-account", protect, deleteAccount);
+
+router.post("/data-export", protect, requestDataExport);
+router.get("/data-export", protect, getLatestDataExport);
+router.get("/data-export/:jobId", protect, getDataExportStatus);
+router.get("/data-export/:jobId/download", protect, downloadDataExport);
 
 export default router;

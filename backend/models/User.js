@@ -162,9 +162,45 @@ User.init(
   },
 );
 
+export const SAFE_USER_EXPORT_FIELDS = Object.freeze([
+  "id",
+  "firstName",
+  "lastName",
+  "name",
+  "email",
+  "role",
+  "status",
+  "bio",
+  "avatar_url",
+  "isProfileComplete",
+  "purchasedCourses",
+  "analytics",
+  "settings",
+  "createdAt",
+  "updatedAt",
+]);
+
+export const EXCLUDED_USER_EXPORT_FIELDS = Object.freeze([
+  "password",
+  "passwordChangedAt",
+  "googleId",
+  "resetPasswordToken",
+  "resetPasswordExpires",
+]);
+
 User.prototype.matchPassword = async function (enteredPassword) {
   if (!this.password) return false;
   return await bcrypt.compare(enteredPassword, this.password);
+};
+
+User.prototype.toSafeExportData = function () {
+  const safeUser = {};
+  for (const field of SAFE_USER_EXPORT_FIELDS) {
+    if (this[field] !== undefined) {
+      safeUser[field] = this[field];
+    }
+  }
+  return safeUser;
 };
 
 export default User;
