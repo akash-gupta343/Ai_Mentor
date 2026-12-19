@@ -20,9 +20,9 @@ import LessonActions from "../components/learning/LessonActions";
 import "../components/learning/learning-workspace.css";
 import { buildCuesFromText, hasTranscriptText } from "../service/transcript";
 import FlashcardStudy from "../components/learning/FlashcardStudy";
+import { LearningWorkspaceSkeleton } from "../components/common/CourseContentSkeletons";
 import CompletedCourseFeedback from "../components/common/CompletedCourseFeedback";
 import { isEligibleForCompletedFeedback } from "../lib/courseFeedback";
-import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 
 import { ChevronRight, Home } from "lucide-react";
@@ -1007,7 +1007,7 @@ export default function Learning() {
 
   // Loading state
   if (!learningData) {
-    return <LoadingSpinner label={t("learning.loading")} />;
+    return <LearningWorkspaceSkeleton label={t("learning.loading")} />;
   }
 
   // The transcript is still loading while the video is generating, or while the saved script is
