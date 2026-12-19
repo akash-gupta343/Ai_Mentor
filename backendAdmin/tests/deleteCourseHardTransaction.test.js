@@ -16,7 +16,7 @@ if (dialect !== "sqlite" || (host && host !== "localhost" && host !== "127.0.0.1
   );
 }
 
-const { deleteCourseHard } = await import("../controllers/courseController.js");
+const { deleteCourseHard,getCourseById, updateCourse, } = await import("../controllers/courseController.js");
 
 const createResponse = () => {
   const state = { statusCode: 200, body: undefined };
@@ -43,7 +43,13 @@ const makeReq = (id, query = {}) => ({
   params: { id: String(id) },
   query,
 });
-
+const makeCourseReq = (id, body = {}) => ({
+  params: { id: String(id) },
+  body,
+  method: "GET",
+  originalUrl: `/api/admin/courses/${id}`,
+  admin: { id: "admin-1" },
+});
 let counter = 0;
 
 const seedCourseWithUsers = async (enrolledCount = 2) => {
@@ -287,4 +293,129 @@ test("deleteCourseHard returns 404 for a nonexistent course", async () => {
     message: "Course not found",
   });
   assert.equal(await AdminNotification.count(), 0);
+});
+
+test("getCourseById returns an existing course", async () => {
+  const course = await Course.create({
+    title: "Python Basics",
+    category: "Programming",
+    priceValue: 500,
+    currency: "INR",
+  });
+
+  const { state, res } = createResponse();
+
+  await getCourseById(makeCourseReq(course.id), res);
+
+  assert.equal(state.statusCode, 200);
+  assert.equal(state.body.success, true);
+  assert.equal(state.body.data.id, course.id);
+  assert.equal(state.body.data.title, "Python Basics");
+});
+
+test("getCourseById rejects an invalid ID", async () => {
+  const { state, res } = createResponse();
+
+  await getCourseById(makeCourseReq("abc"), res);
+
+  assert.equal(state.statusCode, 400);
+  assert.equal(state.body.success, false);
+});
+
+test("getCourseById returns 404 for a nonexistent course", async () => {
+  const { state, res } = createResponse();
+
+  await getCourseById(makeCourseReq(999999), res);
+
+  assert.equal(state.statusCode, 404);
+  assert.equal(state.body.success, false);
+});
+
+test("updateCourse updates editable course fields", async () => {
+  const course = await Course.create({
+    title: "Python Basics",
+    category: "Programming",
+    priceValue: 500,
+    currency: "INR",
+  });
+
+  const { state, res } = createResponse();
+
+  await updateCourse(
+    makeCourseReq(course.id, {
+      title: "Advanced Python",
+      priceValue: 1500,
+    }),
+    res,
+  );
+
+  assert.equal(state.statusCode, 200);
+  assert.equal(state.body.success, true);
+  assert.equal(state.body.data.title, "Advanced Python");
+  assert.equal(state.body.data.priceValue, 1500);
+
+  const updatedCourse = await Course.findByPk(course.id);
+  assert.equal(updatedCourse.title, "Advanced Python");
+  assert.equal(updatedCourse.priceValue, 1500);
+});
+
+test("updateCourse rejects an invalid ID", async () => {
+  const { state, res } = createResponse();
+
+  await updateCourse(makeCourseReq("abc", { title: "New Course" }), res);
+
+  assert.equal(state.statusCode, 400);
+});
+
+test("updateCourse returns 404 for a nonexistent course", async () => {
+  const { state, res } = createResponse();
+
+  await updateCourse(makeCourseReq(999999, { title: "New Course" }), res);
+
+  assert.equal(state.statusCode, 404);
+});
+
+test("updateCourse rejects invalid price values", async () => {
+  const course = await Course.create({
+    title: "Python Basics",
+    category: "Programming",
+    priceValue: 500,
+    currency: "INR",
+  });
+
+  const { state, res } = createResponse();
+
+  await updateCourse(makeCourseReq(course.id, { priceValue: -100 }), res);
+
+  assert.equal(state.statusCode, 400);
+});
+
+test("updateCourse rejects protected fields", async () => {
+  const course = await Course.create({
+    title: "Python Basics",
+    category: "Programming",
+    priceValue: 500,
+    currency: "INR",
+  });
+
+  const { state, res } = createResponse();
+
+  await updateCourse(makeCourseReq(course.id, { status: "disabled" }), res);
+
+  assert.equal(state.statusCode, 400);
+});
+
+test("updateCourse rejects an empty update", async () => {
+  const course = await Course.create({
+    title: "Python Basics",
+    category: "Programming",
+    priceValue: 500,
+    currency: "INR",
+  });
+
+  const { state, res } = createResponse();
+
+  await updateCourse(makeCourseReq(course.id, {}), res);
+
+  assert.equal(state.statusCode, 400);
 });

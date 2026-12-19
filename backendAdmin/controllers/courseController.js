@@ -313,3 +313,148 @@ export const getCourseSyllabus = async (req, res) => {
 };
 
 export { generateCourseSyllabus };
+
+/**
+ * @desc    Get a single course by ID
+ * @route   GET /api/admin/courses/:id
+ * @access  Private
+ */
+
+export const getCourseById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const courseId = Number(id);
+
+    // Validate course ID
+    if (!Number.isSafeInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
+    const course = await Course.findByPk(courseId);
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: course,
+    });
+  } catch (error) {
+    return sendServerError(req, res, error, "courseController.getCourseById");
+  }
+};
+
+/**
+ * @desc    Update course details
+ * @route   PUT /api/admin/courses/:id
+ * @access  Private
+ */
+
+export const updateCourse = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const courseId = Number(id);
+
+    // Validate course ID
+    if (!Number.isSafeInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
+    // Validate request body
+    if (
+      !req.body ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Request body must be a valid object",
+      });
+    }
+
+    const course = await Course.findByPk(courseId);
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found",
+      });
+    }
+
+    const editableFields = ["title", "category", "priceValue", "currency"];
+    const updates = {};
+
+    // Reject fields that are not editable
+    const invalidFields = Object.keys(req.body).filter(
+      (field) => !editableFields.includes(field)
+    );
+
+    if (invalidFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Fields cannot be updated: ${invalidFields.join(", ")}`,
+      });
+    }
+
+    // Validate and collect submitted fields
+    for (const field of editableFields) {
+      if (req.body[field] !== undefined) {
+        const value = req.body[field];
+
+        if (field === "priceValue") {
+          const price =
+            typeof value === "number" ||
+            (typeof value === "string" && value.trim() !== "")
+              ? Number(value)
+              : NaN;
+
+          if (!Number.isFinite(price) || price < 0) {
+            return res.status(400).json({
+              success: false,
+              message: "Price must be a valid non-negative number",
+            });
+          }
+
+          updates[field] = price;
+        } else {
+          if (typeof value !== "string" || !value.trim()) {
+            return res.status(400).json({
+              success: false,
+              message: `${field} must be a non-empty string`,
+            });
+          }
+
+          updates[field] = value.trim();
+        }
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one editable field must be provided",
+      });
+    }
+
+    await course.update(updates);
+
+    return res.status(200).json({
+      success: true,
+      message: "Course updated successfully",
+      data: course,
+    });
+  } catch (error) {
+    return sendServerError(req, res, error, "courseController.updateCourse");
+  }
+};
+
