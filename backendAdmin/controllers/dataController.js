@@ -14,6 +14,7 @@ export const getAllEnrollments = async (req, res) => {
     courses.forEach((c) => (coursePriceMap[c.id] = c.priceValue || 0));
 
     if (type === "stats") {
+      const enrollmentCounts = new Map();
       let totalEnrollments = 0,
         totalRevenue = 0,
         activeUsersSet = new Set();
@@ -22,6 +23,10 @@ export const getAllEnrollments = async (req, res) => {
       users.forEach((u) => {
         (u.purchasedCourses || []).forEach((c) => {
           totalEnrollments++;
+          if (c.courseId != null) {
+            const id = String(c.courseId);
+            enrollmentCounts.set(id, (enrollmentCounts.get(id) ?? 0) + 1);
+          }
           totalRevenue += coursePriceMap[c.courseId] || 0;
           if (
             c.progress?.lastWatched &&
@@ -34,6 +39,7 @@ export const getAllEnrollments = async (req, res) => {
         success: true,
         data: {
           totalEnrollments,
+          enrollmentCounts: Object.fromEntries(enrollmentCounts),
           totalUsers: users.length,
           activeUsers: activeUsersSet.size,
           totalRevenue,

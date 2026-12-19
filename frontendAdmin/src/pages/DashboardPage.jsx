@@ -1,6 +1,7 @@
 import { createElement, useEffect, useState } from "react";
 import { callApi } from "../utils/api";
 import { BookOpen, Users, GraduationCap, CreditCard } from "lucide-react";
+import TopPerformingCourses from "../components/dashboard/TopPerformingCourses";
 import PlatformAnalyticsChart from "../components/dashboard/PlatformAnalyticsChart";
 
 // Updated Metric component with predictable Tailwind styling arrays
@@ -86,6 +87,9 @@ function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8">
           <PlatformAnalyticsChart analyticsData={stats?.analytics} />
+        </div>
+        <div className="lg:col-span-4">
+          <TopPerformingCourses enrollmentCounts={stats?.enrollmentCounts} />
         </div>
       </div>
     </div>
