@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PlatformAnalyticsChart from "../components/dashboard/PlatformAnalyticsChart.jsx";
@@ -87,7 +88,11 @@ describe("DashboardPage integration", () => {
       },
     });
 
-    const { container } = render(<DashboardPage />);
+    const { container } = render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(screen.getByText("Platform Analytics")).toBeTruthy();
