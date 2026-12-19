@@ -351,6 +351,8 @@
       "empty": "Completa un curso o estudia 3 días seguidos para conseguir tu primer logro."
     },
     "hours_unit": "h",
+    "weekly_study_time_total": "Esta semana",
+    "weekly_study_time_caption": "Tiempo de estudio semanal por día",
     "weekly_study_time_title": "Tiempo de Estudio Semanal",
     "weekly_study_time_subtitle": "Horas estudiadas cada día de esta semana",
     "weekly_study_time_hours_value": "{{value}} horas",

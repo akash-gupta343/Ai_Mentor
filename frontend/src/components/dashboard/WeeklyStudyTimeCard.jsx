@@ -43,8 +43,8 @@ const WeeklyStudyTimeCard = ({ studySessions = [] }) => {
     const totals = new Map(days.map((d) => [dayKey(d), 0]));
     (Array.isArray(studySessions) ? studySessions : []).forEach((s) => {
       const date = parseDate(s?.date);
-      const hours = Number(s?.hours || s?.duration);
-      if (Number.isNaN(date.getTime()) || !(hours > 0)) return;
+      const hours = Number(s?.hours ?? s?.duration);
+      if (!s?.date || Number.isNaN(date.getTime()) || !Number.isFinite(hours) || hours <= 0) return;
       const key = dayKey(date);
       if (totals.has(key)) totals.set(key, totals.get(key) + hours);
     });
@@ -147,7 +147,7 @@ const WeeklyStudyTimeCard = ({ studySessions = [] }) => {
 
           {/* Same numbers for screen readers. Kept outside role="img" so it is not hidden. */}
           <table className="sr-only">
-            <caption>{t("analytics.weekly_study_time_title")}</caption>
+            <caption>{t("analytics.weekly_study_time_caption")}</caption>
             <thead>
               <tr>
                 <th scope="col">{t("analytics.weekly_study_time_col_day")}</th>
@@ -163,6 +163,14 @@ const WeeklyStudyTimeCard = ({ studySessions = [] }) => {
               ))}
             </tbody>
           </table>
+          <div className="mt-4 flex items-center justify-between rounded-2xl border border-border bg-canvas-alt px-4 py-3">
+            <span className="text-xs font-bold text-muted">
+              {t("analytics.weekly_study_time_total")}
+            </span>
+            <span className="text-xl font-extrabold text-main" data-testid="weekly-study-total">
+              {t("analytics.weekly_study_time_hours_value", { value: formatHours(total) })}
+            </span>
+          </div>
         </>
       ) : (
         <div

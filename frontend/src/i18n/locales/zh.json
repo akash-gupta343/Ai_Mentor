@@ -351,6 +351,8 @@
       "empty": "完成一门课程或连续学习3天，即可获得你的第一个成就。"
     },
     "hours_unit": "小时",
+    "weekly_study_time_total": "本周",
+    "weekly_study_time_caption": "每日每周学习时间",
     "weekly_study_time_title": "每周学习时间",
     "weekly_study_time_subtitle": "本周每天的学习时长",
     "weekly_study_time_hours_value": "{{value}} 小时",

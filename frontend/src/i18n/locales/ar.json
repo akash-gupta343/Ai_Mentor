@@ -351,6 +351,8 @@
       "empty": "أكمل دورة أو تعلّم لمدة 3 أيام متتالية لتحصل على إنجازك الأول."
     },
     "hours_unit": "ساعة",
+    "weekly_study_time_total": "هذا الأسبوع",
+    "weekly_study_time_caption": "وقت الدراسة الأسبوعي لكل يوم",
     "weekly_study_time_title": "وقت الدراسة الأسبوعي",
     "weekly_study_time_subtitle": "الساعات التي درستها كل يوم هذا الأسبوع",
     "weekly_study_time_hours_value": "{{value}} ساعة",
