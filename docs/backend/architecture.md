@@ -519,6 +519,17 @@ Multi-table destructive workflows run inside managed Sequelize transactions so a
 
 External asset cleanup (such as deleting a user's avatar from Cloudinary in `deleteAccount`) is intentionally executed **after** the database transaction commits. If external cleanup fails, the error is logged, the database deletion remains committed, and the remote file may remain orphaned in Cloudinary.
 
+## Soft-Delete & Restore (`CalendarTask`)
+
+`CalendarTask` (`CalendarTasks` table) uses Sequelize `paranoid: true` with a nullable `deletedAt` timestamp (`NULL` = active, timestamp = soft-deleted) and a composite index on `("userId", "deletedAt")`. `CalendarTask` was chosen because it is strictly single-learner owned (`userId`), has no child tables or unique constraints, and does not interfere with Issue #114 moderation or community/account hard-delete paths.
+
+- **Soft-delete (`DELETE /api/calendar/:id`)**: Authenticated owner-only (`where: { id, userId: req.user.id }`). Sets `deletedAt` instead of physically deleting the row. Returns `200` on success, `404` for nonexistent, non-owner, or already soft-deleted tasks, and `400` on invalid UUID syntax in PostgreSQL.
+- **Restore (`POST /api/calendar/:id/restore`)**: Authenticated owner-only (`paranoid: false`, `where: { id, userId: req.user.id }`). Clears `deletedAt` (`task.restore()`) and returns `200 { success: true, message: "Task restored successfully", task }`. Returns `400` if the task is already active, and `404` if nonexistent or owned by another learner.
+- **Normal reads & updates**: `GET /api/calendar` and `PUT /api/calendar/:id` automatically exclude soft-deleted rows via `paranoid: true`. Note: no `GET /api/calendar/:id` detail endpoint exists.
+- **Permanent hard delete**: Account deletion (`deleteAccount`, Issue #114) hard-deletes the `User` row, and the database-level `ON DELETE CASCADE` constraint on `CalendarTasks.userId` permanently removes both active and soft-deleted tasks for that user.
+- **Production migration & rollback**: Because production starts with `sequelize.sync({})` (without `alter: true`), run `npm run db:migrate` (`node scripts/migrate.js up` in `backend/`) to execute `20261211000000-add-deleted-at-to-calendar-tasks.cjs` and add `deletedAt`. To roll back, purge or restore any soft-deleted rows (`WHERE "deletedAt" IS NOT NULL`) first, then run `npm run db:migrate:undo` (`down` permanently removes soft-delete state).
+- **Known follow-ups**: No automatic retention/purge job or admin "view deleted tasks" endpoint is included in this scope.
+
 ## PostgreSQL Integration Tests
 
 `tests/courseBulkCreation.integration.test.js` tests transactional rollback and concurrent `SELECT ... FOR UPDATE` row locking (`lock: true`) in `addModules` and `addLessons`. Because SQLite does not support `FOR UPDATE` row-level locking, these tests require a running local PostgreSQL instance (defaulting to `ai_mentor_test` on `127.0.0.1:5432` with user `test_user` and password `test_password`, matching CI).

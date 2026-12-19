@@ -9,3 +9,7 @@ Both Express services share one PostgreSQL database. Run migrations once from th
 5. `npm run db:migrate:undo --prefix backend` operates on the latest version. Bootstrap refuses destructive rollback. Additive compatibility fields and enum values remain. A rollback to one video per lesson and celebrity fails if multiple variants exist. Keep a backup for full restoration.
 
 The API startup path no longer alters the schema. Historical standalone schema scripts are superseded by these commands.
+
+## CalendarTask soft-delete migration
+
+The migration `20261211000000-add-deleted-at-to-calendar-tasks.cjs` adds the nullable `deletedAt` column and owner/deletion index. Before rolling it back, restore or permanently remove soft-deleted tasks. Removing `deletedAt` can make those rows appear active again.

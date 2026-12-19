@@ -200,3 +200,15 @@ The AI route (`/api/ai/generate-video`) implements a **cache-first** strategy:
 - **Local development (`backend/uploads/`):** `backend/server.js` serves `backend/uploads/` at `/uploads` (`express.static`). Only `backend/uploads/.gitkeep` is tracked in Git; all runtime user uploads are excluded via `/backend/uploads/*` in the root `.gitignore`.
 - **Production storage:** Production deployments should not store user uploads on ephemeral local container disk. Configure managed object/CDN storage (`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`) for persistent media delivery and retention.
 - **Git-history assessment (Issue #153):** The three previously tracked files (`1779936218945.jpg` [0 bytes], `1790528175483.png`, `1790528265274.png`) were untracked via `git rm --cached`. Because `1790528175483.png` and `1790528265274.png` contain personal photos (committed in `a27243d`), maintainers should coordinate a history rewrite (`git filter-repo --invert-paths --path backend/uploads/1790528175483.png --path backend/uploads/1790528265274.png`) if full removal from clone history is required.
+
+## Calendar Tasks — `/api/calendar`
+
+| Method   | Endpoint       | Description                                     | Auth |
+| -------- | -------------- | ----------------------------------------------- | ---- |
+| `GET`    | `/`            | List the authenticated learner's active tasks   | Yes  |
+| `POST`   | `/`            | Create a task for the authenticated learner     | Yes  |
+| `PUT`    | `/:id`         | Update one of the learner's active tasks        | Yes  |
+| `DELETE` | `/:id`         | Soft-delete one of the learner's active tasks   | Yes  |
+| `POST`   | `/:id/restore` | Restore one of the learner's soft-deleted tasks | Yes  |
+
+Deleted tasks are omitted from normal reads and cannot be updated or deleted again. Delete and restore are owner-scoped; a task belonging to another learner is returned as not found. Restoring an active task returns `400`, and invalid PostgreSQL UUIDs return `400`.

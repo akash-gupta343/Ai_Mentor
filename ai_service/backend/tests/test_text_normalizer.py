@@ -1,6 +1,6 @@
 import pytest
 
-from text_normalizer import normalize_text
+from backend.services.text_normalizer import normalize_text
 
 
 def test_normalizes_unicode_to_nfc():

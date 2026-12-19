@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Umzug, SequelizeStorage } from "umzug";
 import { DataTypes, QueryTypes } from "sequelize";
 import { sequelize, connectDB } from "../config/db.js";
@@ -22,6 +22,36 @@ const baselineNames = [
   "20261008191600-add-meta-to-aivideos.cjs",
   PGVECTOR_MIGRATION,
 ];
+
+export const rollbackMigrationNames = [
+  ...baselineNames,
+  "20261127193000-add-payment-integrity-constraints.cjs",
+  "20261211000000-add-deleted-at-to-calendar-tasks.cjs",
+  "20261214000000-align-shared-schema.cjs",
+  "20261214010000-video-voice-key.cjs",
+];
+
+/**
+ * Selects the latest versioned migration and refuses rollback if it is not
+ * in the explicitly supported rollback set.
+ */
+export function selectRollbackMigration(
+  executedMigrations,
+  eligibleNames = rollbackMigrationNames,
+) {
+  if (!Array.isArray(executedMigrations) || executedMigrations.length === 0) {
+    return null;
+  }
+
+  const latest = [...executedMigrations].sort((a, b) => a.name.localeCompare(b.name)).at(-1);
+  if (!eligibleNames.includes(latest.name)) {
+    throw new Error(
+      `Refusing to roll back: latest executed migration "${latest.name}" is not eligible for rollback.`,
+    );
+  }
+
+  return latest;
+}
 
 function compareVersions(actual, minimum) {
   const a = actual.split(".").map(Number);
@@ -163,8 +193,13 @@ async function showStatus() {
   }
 }
 
-async function baseline() {
-  const tables = await queryInterface.showAllTables();
+export async function baseline({
+  queryInterface: qi = queryInterface,
+  sequelizeInstance = sequelize,
+  storage = umzug.storage,
+  umzugInstance = umzug,
+} = {}) {
+  const tables = await qi.showAllTables();
 
   const tableNames = tables.map((table) =>
     (typeof table === "string" ? table : table.tableName).toLowerCase(),
@@ -174,8 +209,8 @@ async function baseline() {
     throw new Error("Baseline failed: Payments and AIVideos tables must already exist.");
   }
 
-  const payments = await queryInterface.describeTable("Payments");
-  const aiVideos = await queryInterface.describeTable("AIVideos");
+  const payments = await qi.describeTable("Payments");
+  const aiVideos = await qi.describeTable("AIVideos");
 
   const requiredPayments = [
     "id",
@@ -204,13 +239,13 @@ async function baseline() {
     }
   }
 
-  const [vectorExtensions] = await sequelize.query(
+  const [vectorExtensions] = await sequelizeInstance.query(
     `SELECT extversion
      FROM pg_extension
      WHERE extname = 'vector';`,
   );
 
-  const executed = await umzug.executed();
+  const executed = await umzugInstance.executed();
   const executedNames = new Set(executed.map((migration) => migration.name));
   const skippedMigrations = [];
 
@@ -234,7 +269,7 @@ async function baseline() {
     }
 
     if (!executedNames.has(name)) {
-      await umzug.storage.logMigration({ name });
+      await storage.logMigration({ name });
       executedNames.add(name);
       console.log(`[BASELINED] ${name}`);
     }
@@ -271,8 +306,7 @@ async function main() {
       await ensureOwnershipTable();
 
       const executedMigrations = await umzug.executed();
-
-      const lastMigration = executedMigrations.sort((a, b) => a.name.localeCompare(b.name)).at(-1);
+      const lastMigration = selectRollbackMigration(executedMigrations, rollbackMigrationNames);
 
       if (!lastMigration) {
         console.log("No migrations to undo.");
@@ -292,7 +326,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error("Migration error:", error);
-  process.exitCode = 1;
-});
+const isDirectRun =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectRun) {
+  main().catch((error) => {
+    console.error("Migration error:", error);
+    process.exitCode = 1;
+  });
+}
