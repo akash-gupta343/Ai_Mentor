@@ -1,9 +1,12 @@
 import { getAIServiceHeaders } from "../../shared/server/ai-client.mjs";
 import buildLogger from "../utils/logger.js";
+import { APP_ROUTES } from "./routeMap.js";
+import { sanitizeCourseChunk, extractSafeNavigationRoute } from "../../chunkGuard.mjs";
 
 const logger = buildLogger("ASSISTANT_AI");
 
 const TIMEOUT_MS = 20000;
+const ALLOWED_APP_ROUTES = new Set(Object.values(APP_ROUTES));
 
 export const askAssistantAI = async ({
   context,
@@ -24,6 +27,15 @@ export const askAssistantAI = async ({
     };
   }
 
+  const safeMessage = sanitizeCourseChunk(message);
+  const safeContext =
+    context && typeof context === "object" && Array.isArray(context.courseChunks)
+      ? {
+          ...context,
+          courseChunks: context.courseChunks.map((chunk) => sanitizeCourseChunk(chunk)),
+        }
+      : context;
+
   try {
     const response = await fetch(`${url.replace(/\/+$/, "")}/assistant/chat`, {
       method: "POST",
@@ -32,9 +44,9 @@ export const askAssistantAI = async ({
         ...(await getAIServiceHeaders(key)),
       },
       body: JSON.stringify({
-        message,
+        message: safeMessage,
         history,
-        context,
+        context: safeContext,
         ...(courseId !== undefined ? { courseId } : {}),
         ...(userId !== undefined ? { userId } : {}),
       }),
@@ -88,11 +100,17 @@ export const askAssistantAI = async ({
       };
     }
 
+    const safeRoute = extractSafeNavigationRoute({
+      explicitSystemRoute: data.route,
+      allowSourceRoutes: false,
+      allowedRoutes: ALLOWED_APP_ROUTES,
+    });
+
     return {
       ok: true,
       text: data.reply,
+      route: safeRoute,
       refused: data.refused === true,
-      route: data.route,
     };
   } catch (error) {
     const category =
