@@ -34,6 +34,8 @@ vi.mock("../components/video/VideoPlayer", () => ({
     aiVideoUrl,
     isAIVideoLoading,
     isPlaying,
+    handleProgress,
+    onPlaybackChange,
     onCancelGeneration,
     generationError,
     onRetryGeneration,
@@ -45,7 +47,12 @@ vi.mock("../components/video/VideoPlayer", () => ({
           <button onClick={onRetryGeneration}>Retry generation</button>
         </div>
       )}
-      <video ref={videoRef} />
+      <video
+        ref={videoRef}
+        onTimeUpdate={handleProgress}
+        onPlay={() => onPlaybackChange?.(true)}
+        onPause={() => onPlaybackChange?.(false)}
+      />
       {isAIVideoLoading && <button onClick={onCancelGeneration}>Cancel generation</button>}
       <span data-testid="ai-url">{aiVideoUrl || ""}</span>
       <span data-testid="playing">{String(!!isPlaying)}</span>
@@ -170,6 +177,26 @@ describe("Learning page AI video polling cancellation", () => {
 
     await flush(2000);
     expect(statusCallsFor("job-l1-srk").length).toBeGreaterThan(before);
+  });
+
+  it("records visible video playback as a study session", async () => {
+    await renderPage();
+    const video = document.querySelector("video");
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+
+    fireEvent.play(video);
+    fireEvent.timeUpdate(video);
+    for (let second = 0; second < 60; second += 1) {
+      await flush(1000);
+      fireEvent.timeUpdate(video);
+    }
+    fireEvent.pause(video);
+    await flush();
+
+    const [studySession] = callsFor("/api/analytics/study-session");
+    expect(studySession).toBeDefined();
+    expect(studySession.body.hours).toBeCloseTo(1 / 60, 5);
+    expect(studySession.body.date).toBeTruthy();
   });
 
   it("stops polling and aborts in-flight requests on unmount", async () => {

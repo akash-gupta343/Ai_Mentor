@@ -33,6 +33,7 @@ vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 const authState = vi.hoisted(() => ({
   user: { id: 1, name: "Test", purchasedCourses: [{ courseId: 7, progress: {} }] },
 }));
+const learningActivityState = vi.hoisted(() => ({ data: null }));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
     user: authState.user,
@@ -48,7 +49,12 @@ vi.mock("../components/UpcomingLiveSession", () => ({ default: () => null }));
 vi.mock("../components/dashboard/QuickActions", () => ({ default: () => null }));
 vi.mock("../components/dashboard/TodaysLearningPlan", () => ({ default: () => null }));
 vi.mock("../components/dashboard/MeetAiMentorCard", () => ({ default: () => null }));
-vi.mock("../components/dashboard/LearningActivityCard", () => ({ default: () => null }));
+vi.mock("../components/dashboard/LearningActivityCard", () => ({
+  default: ({ data }) => {
+    learningActivityState.data = data;
+    return null;
+  },
+}));
 vi.mock("../components/dashboard/RecentActivityCard", () => ({ default: () => null }));
 vi.mock("../components/RecommendedForYou", () => ({ default: () => null }));
 
@@ -124,6 +130,7 @@ beforeEach(() => {
     name: "Test",
     purchasedCourses: [{ courseId: 7, progress: {} }],
   };
+  learningActivityState.data = null;
 
   generateResponse = () => json({ message: "AI service unavailable" }, 500);
   coursesResponse = () =>
@@ -154,6 +161,22 @@ afterEach(() => {
 });
 
 describe("Dashboard banner when courses are missing or stats fail", () => {
+  it("uses profile study sessions when analytics omits them", async () => {
+    const sessions = [{ date: "2026-12-21", hours: 0.5 }];
+    authState.user = {
+      id: 1,
+      name: "Test",
+      purchasedCourses: [],
+      analytics: { studySessions: sessions },
+    };
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(learningActivityState.data).toEqual(sessions);
+    });
+  });
+
   it("still shows courses when the stats request fails, and tells the user to enroll", async () => {
     authState.user = { id: 1, name: "Test", purchasedCourses: [] };
     myCoursesResponse = () => json([]);
