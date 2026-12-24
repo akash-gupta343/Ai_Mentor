@@ -5,7 +5,7 @@ import { Helmet } from "react-helmet-async";
 
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { getAIVideo } from "../service/aiService";
+import { getAIVideo, getAIVoices } from "../service/aiService";
 import {
   AIGenerationError,
   classifyGenerationError,
@@ -29,6 +29,31 @@ import toast from "react-hot-toast";
 import { ChevronRight, Home } from "lucide-react";
 
 const TRANSCRIPT_PANEL_ID = "lesson-transcript-panel";
+
+const DEFAULT_VOICE_SETTINGS = {
+  language: "English",
+  voice_id: "",
+  speech_rate: "+0%",
+  speech_pitch: "+0Hz",
+};
+
+const normalizeVoiceSettings = (settings) => ({
+  language: settings?.language?.trim() || "English",
+  voice_id: settings?.voice_id?.trim() || "",
+  speech_rate: settings?.speech_rate?.trim() || "+0%",
+  speech_pitch: settings?.speech_pitch?.trim() || "+0Hz",
+});
+
+const voiceSettingsEqual = (a, b) => {
+  const na = normalizeVoiceSettings(a);
+  const nb = normalizeVoiceSettings(b);
+  return (
+    na.language === nb.language &&
+    na.voice_id === nb.voice_id &&
+    na.speech_rate === nb.speech_rate &&
+    na.speech_pitch === nb.speech_pitch
+  );
+};
 
 export function QuizResultsView({ result, courseId, navigate, onRetry, retryLoading }) {
   const [filter, setFilter] = useState("all");
@@ -162,6 +187,10 @@ export default function Learning() {
   };
 
   const [selectedCelebrity, setSelectedCelebrity] = useState(null);
+  const [voiceSettings, setVoiceSettings] = useState(DEFAULT_VOICE_SETTINGS);
+  const [ttsVoices, setTtsVoices] = useState(null);
+  const [ttsVoicesLoading, setTtsVoicesLoading] = useState(false);
+  const [ttsVoicesError, setTtsVoicesError] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
@@ -195,6 +224,7 @@ export default function Learning() {
   const lastDrawerModeRef = useRef(null);
   const lastLessonIdRef = useRef(null);
   const lastCelebrityRef = useRef(null);
+  const lastVoiceSettingsRef = useRef(DEFAULT_VOICE_SETTINGS);
   const hasRestoredProgressRef = useRef(false);
   const jumpToTimeRef = useRef(null);
   const lastSavedTimeRef = useRef(0);
@@ -276,6 +306,11 @@ export default function Learning() {
                 if (savedData.celebrity) {
                   setSelectedCelebrity(savedData.celebrity);
                   lastCelebrityRef.current = savedData.celebrity;
+                }
+                if (savedData.voiceSettings) {
+                  const restoredVoice = normalizeVoiceSettings(savedData.voiceSettings);
+                  setVoiceSettings(restoredVoice);
+                  lastVoiceSettingsRef.current = restoredVoice;
                 }
               }
               if (savedData?.watchHistory?.currentTime) {
@@ -416,16 +451,40 @@ export default function Learning() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCelebrity, generatedTextContent, learningData?.currentLesson?.id]);
 
+  const loadTtsVoices = useCallback(async ({ signal } = {}) => {
+    setTtsVoicesLoading(true);
+    setTtsVoicesError(null);
+    try {
+      const voices = await getAIVoices({ signal });
+      if (!signal?.aborted) setTtsVoices(voices);
+    } catch (error) {
+      if (!isAbortError(error) && !signal?.aborted) {
+        setTtsVoicesError(error?.message || "Failed to load voices");
+      }
+    } finally {
+      if (!signal?.aborted) setTtsVoicesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isCelebrityModalOpen || ttsVoices !== null || ttsVoicesError) return;
+    const controller = new AbortController();
+    void loadTtsVoices({ signal: controller.signal });
+    return () => controller.abort();
+  }, [isCelebrityModalOpen, ttsVoices, ttsVoicesError, loadTtsVoices]);
+
   const handleRetryGeneration = () => {
     generationResumeRef.current = aiGenerationError?.details?.jobId
       ? {
           jobId: aiGenerationError.details.jobId,
           lessonId: learningData?.currentLesson?.id,
           voice: selectedCelebrity,
+          voiceSettings: normalizeVoiceSettings(voiceSettings),
         }
       : null;
     lastLessonIdRef.current = null;
     lastCelebrityRef.current = null;
+    lastVoiceSettingsRef.current = null;
     setAiGenerationError(null);
     setGenerationAttempt((attempt) => attempt + 1);
   };
@@ -450,11 +509,13 @@ export default function Learning() {
 
     const lessonChanged = lastLessonIdRef.current !== learningData.currentLesson.id;
     const celebrityChanged = lastCelebrityRef.current !== selectedCelebrity;
-    if (!lessonChanged && !celebrityChanged && v.src) return;
+    const voiceChanged = !voiceSettingsEqual(lastVoiceSettingsRef.current, voiceSettings);
+    if (!lessonChanged && !celebrityChanged && !voiceChanged && v.src) return;
 
     const requestId = ++generationRequestIdRef.current;
     lastLessonIdRef.current = learningData.currentLesson.id;
     lastCelebrityRef.current = selectedCelebrity;
+    lastVoiceSettingsRef.current = normalizeVoiceSettings(voiceSettings);
 
     // One controller per generation flow. The cleanup below aborts it when the
     // lesson/celebrity changes or the page unmounts, which cancels the pending
@@ -506,6 +567,7 @@ export default function Learning() {
           generatedTextContent: typeof transcript === "string" ? transcript : "",
           aiVideoUrl: result.videoUrl,
           celebrity: selectedCelebrity,
+          voiceSettings: normalizeVoiceSettings(voiceSettings),
         });
       };
       void persist();
@@ -526,7 +588,9 @@ export default function Learning() {
         (c) => c.courseId === parseInt(courseId),
       )?.progress?.lessonData?.[learningData.currentLesson.id];
       const hasSavedMatchingContent =
-        savedData?.celebrity === selectedCelebrity && savedData?.aiVideoUrl;
+        savedData?.celebrity === selectedCelebrity &&
+        voiceSettingsEqual(savedData?.voiceSettings, voiceSettings) &&
+        savedData?.aiVideoUrl;
 
       if (hasSavedMatchingContent) {
         finished = true;
@@ -539,17 +603,29 @@ export default function Learning() {
       }
 
       try {
+        const normalizedVoice = normalizeVoiceSettings(voiceSettings);
         const payload = {
           courseId: parseInt(courseId),
           lessonId: learningData.currentLesson.id,
           celebrity: selectedCelebrity.split(" ")[0].toLowerCase(),
+          ...(normalizedVoice.language !== "English" || normalizedVoice.voice_id
+            ? { language: normalizedVoice.language }
+            : {}),
+          ...(normalizedVoice.voice_id ? { voice_id: normalizedVoice.voice_id } : {}),
+          ...(normalizedVoice.speech_rate !== "+0%"
+            ? { speech_rate: normalizedVoice.speech_rate }
+            : {}),
+          ...(normalizedVoice.speech_pitch !== "+0Hz"
+            ? { speech_pitch: normalizedVoice.speech_pitch }
+            : {}),
         };
         const resume = generationResumeRef.current;
         generationResumeRef.current = null;
         const data =
           resume &&
           resume.lessonId === learningData.currentLesson.id &&
-          resume.voice === selectedCelebrity
+          resume.voice === selectedCelebrity &&
+          voiceSettingsEqual(resume.voiceSettings, voiceSettings)
             ? { jobId: resume.jobId }
             : await getAIVideo(payload, { signal });
         if (isStale()) return;
@@ -613,12 +689,22 @@ export default function Learning() {
       if (!finished) {
         lastLessonIdRef.current = null;
         lastCelebrityRef.current = null;
+        lastVoiceSettingsRef.current = null;
       }
       controller.abort();
     };
     // This generation transaction is keyed by primitive identifiers; adding helper identities would restart it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId, generationAttempt, learningData?.currentLesson?.id, selectedCelebrity]);
+  }, [
+    courseId,
+    generationAttempt,
+    learningData?.currentLesson?.id,
+    selectedCelebrity,
+    voiceSettings.language,
+    voiceSettings.voice_id,
+    voiceSettings.speech_rate,
+    voiceSettings.speech_pitch,
+  ]);
 
   // Fullscreen change handler
   useEffect(() => {
@@ -747,6 +833,7 @@ export default function Learning() {
     };
   }, [courseId, isEnrolledLearner, isStaffUser]);
 
+  // Helper functions
   const handleMarkAnnouncementRead = async (announcementId) => {
     try {
       const res = await fetch(
@@ -765,7 +852,7 @@ export default function Learning() {
       toast.error("Could not mark announcement as read.");
     }
   };
-  // ΓöÇΓöÇΓöÇ Helper functions ΓöÇΓöÇΓöÇ
+
   const startQuiz = async (lessonId = currentLesson?.id) => {
     if (!lessonId) {
       setQuizError("No lesson is selected.");
@@ -866,8 +953,6 @@ export default function Learning() {
       });
     }
   };
-
-  // ΓöÇΓöÇΓöÇ Helper functions ΓöÇΓöÇΓöÇ
 
   const saveLessonData = async (lessonId, data) => {
     try {
@@ -1136,7 +1221,7 @@ export default function Learning() {
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
   };
 
-  // ΓöÇΓöÇ Keyboard shortcuts ΓÇö AFTER all functions are defined ΓöÇΓöÇ
+  // // Keyboard shortcuts - AFTER all functions are defined
   useEffect(() => {
     function handleKeyDown(event) {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1636,13 +1721,23 @@ export default function Learning() {
           <VoiceoverDialog
             voices={celebrities}
             selected={selectedCelebrity}
-            onApply={(voice) => {
+            ttsVoices={ttsVoices || []}
+            ttsVoicesLoading={ttsVoicesLoading}
+            ttsVoicesError={ttsVoicesError}
+            onRetryTtsVoices={() => void loadTtsVoices()}
+            voiceSettings={voiceSettings}
+            onApply={(voice, nextSettings) => {
               if (!celebrities.includes(voice)) return;
+              const normalizedNext = normalizeVoiceSettings(nextSettings);
+              const settingsChanged = !voiceSettingsEqual(voiceSettings, normalizedNext);
               playRequestedRef.current = true;
-              if (voice === selectedCelebrity) {
+              if (voice === selectedCelebrity && !settingsChanged) {
                 if (aiVideoUrl && !isAIVideoLoading) setIsPlaying(true);
                 else if (!isAIVideoLoading) handleRetryGeneration();
-              } else setSelectedCelebrity(voice);
+              } else {
+                if (settingsChanged) setVoiceSettings(normalizedNext);
+                if (voice !== selectedCelebrity) setSelectedCelebrity(voice);
+              }
             }}
             onClose={() => setIsCelebrityModalOpen(false)}
           />

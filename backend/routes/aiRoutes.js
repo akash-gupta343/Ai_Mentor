@@ -17,12 +17,31 @@ dotenv.config();
 
 const log = buildLogger("AI");
 const router = express.Router();
-export function videoKey({ courseId, lessonId, celebrity, voice_id, speech_rate, speech_pitch }) {
-  const voice = [voice_id || null, speech_rate || "+0%", speech_pitch || "+0Hz"];
-  const voiceKey =
-    voice[0] || voice[1] !== "+0%" || voice[2] !== "+0Hz"
-      ? createHash("sha256").update(JSON.stringify(voice)).digest("hex")
-      : "";
+export function videoKey({
+  courseId,
+  lessonId,
+  celebrity,
+  language,
+  voice_id,
+  speech_rate,
+  speech_pitch,
+}) {
+  const normalizedLanguage =
+    typeof language === "string" && language.trim() ? language.trim() : "English";
+  const voice = [
+    voice_id || null,
+    speech_rate || "+0%",
+    speech_pitch || "+0Hz",
+    normalizedLanguage,
+  ];
+  const isNonDefault =
+    Boolean(voice[0]) ||
+    voice[1] !== "+0%" ||
+    voice[2] !== "+0Hz" ||
+    normalizedLanguage.toLowerCase() !== "english";
+  const voiceKey = isNonDefault
+    ? createHash("sha256").update(JSON.stringify(voice)).digest("hex")
+    : "";
   return {
     courseId: Number(courseId),
     lessonId: Number(lessonId),
@@ -176,7 +195,8 @@ router.post(
     let aiVideo;
 
     try {
-      const { courseId, lessonId, celebrity, voice_id, speech_rate, speech_pitch } = req.body;
+      const { courseId, lessonId, celebrity, language, voice_id, speech_rate, speech_pitch } =
+        req.body;
 
       if (!hasCourseEntitlement(req.user, courseId)) {
         return res.status(403).json({
@@ -328,6 +348,7 @@ router.post(
             courseTitle,
             lessonTitle,
             userPreferences,
+            language,
             voice_id,
             speech_rate,
             speech_pitch,
@@ -738,10 +759,21 @@ router.post("/explain-code", protect, validate(explainCodeSchema), async (req, r
 // ----------------------------------------------------
 router.get("/voices", protect, async (req, res) => {
   try {
-    const response = await fetch(`${process.env.AI_SERVICE_URL}/voices`, {
-      headers: await getAIServiceHeaders(),
-      signal: AbortSignal.timeout(20000),
-    });
+    const params = new URLSearchParams();
+    if (typeof req.query.language === "string" && req.query.language.trim()) {
+      params.set("language", req.query.language.trim());
+    }
+    if (typeof req.query.gender === "string" && req.query.gender.trim()) {
+      params.set("gender", req.query.gender.trim());
+    }
+    const query = params.toString();
+    const response = await fetch(
+      `${process.env.AI_SERVICE_URL}/voices${query ? `?${query}` : ""}`,
+      {
+        headers: await getAIServiceHeaders(),
+        signal: AbortSignal.timeout(20000),
+      },
+    );
     if (!response.ok) throw new Error("Failed to fetch voices");
     const data = await response.json();
     res.json(data);
