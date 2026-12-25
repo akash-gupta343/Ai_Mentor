@@ -173,7 +173,9 @@ class BaseAIProvider(ABC):
 
     # -------------------------------------------------------- template methods
 
-    def generate_lesson_script(self, data: LessonRequest) -> tuple[str, str, str]:
+    def generate_lesson_script(
+        self, data: LessonRequest, *, timeout: int | None = None
+    ) -> tuple[str, str, str]:
         """Generate lesson script text returning (script, provider, model)."""
         system_instruction = dedent(f"""
             {UNTRUSTED_INPUT_INSTRUCTION}
@@ -196,11 +198,13 @@ class BaseAIProvider(ABC):
         }
 
         log_event("RUN", f"Trying {self.provider_name} for lesson script")
-        text = self._complete_text(system_instruction, user_data, max_tokens=300)
+        text = self._complete_text(system_instruction, user_data, max_tokens=300, timeout=timeout)
         log_event("OK", f"{self.provider_name} lesson script generated")
         return text.replace("\n", " "), self.provider_name, self.model_name
 
-    def generate_syllabus(self, data: SyllabusRequest) -> dict[str, Any]:
+    def generate_syllabus(
+        self, data: SyllabusRequest, *, timeout: int | None = None
+    ) -> dict[str, Any]:
         """Generate structured course syllabus."""
         system_instruction = dedent(f"""
             {UNTRUSTED_INPUT_INSTRUCTION}
@@ -238,11 +242,12 @@ class BaseAIProvider(ABC):
             label="syllabus",
             max_tokens=1000,
             json_mode=True,
+            timeout=timeout,
         )
         validated_syllabus = SyllabusResponse.model_validate(syllabus_data)
         return validated_syllabus.model_dump()
 
-    def generate_quiz(self, data: QuizRequest) -> QuizResponse:
+    def generate_quiz(self, data: QuizRequest, *, timeout: int | None = None) -> QuizResponse:
         """Generate 4-question quiz from lesson text."""
         system_instruction = dedent(f"""
             {UNTRUSTED_INPUT_INSTRUCTION}
@@ -277,6 +282,7 @@ class BaseAIProvider(ABC):
             user_data,
             label="quiz",
             max_tokens=2000,
+            timeout=timeout,
         )
         validated_quiz = QuizResponse.model_validate(quiz_data)
 
@@ -291,7 +297,9 @@ class BaseAIProvider(ABC):
 
         return validated_quiz
 
-    def generate_flashcards(self, data: FlashcardRequest) -> list[Flashcard]:
+    def generate_flashcards(
+        self, data: FlashcardRequest, *, timeout: int | None = None
+    ) -> list[Flashcard]:
         """Generate study flashcards from transcript."""
         system_instruction = dedent(f"""
             {UNTRUSTED_INPUT_INSTRUCTION}
@@ -315,6 +323,7 @@ class BaseAIProvider(ABC):
             label="flashcards",
             max_tokens=3000,
             temperature=0.4,
+            timeout=timeout,
         )
         if not isinstance(flashcard_data, list) or len(flashcard_data) != data.count:
             raise ValueError(f"Expected exactly {data.count} flashcards.")
@@ -328,7 +337,9 @@ class BaseAIProvider(ABC):
             for index, card in enumerate(cards, start=1)
         ]
 
-    def explain_code(self, data: ExplainCodeRequest) -> dict[str, Any]:
+    def explain_code(
+        self, data: ExplainCodeRequest, *, timeout: int | None = None
+    ) -> dict[str, Any]:
         """Analyze programming code with explanation, issues, and complexity."""
         task = CODE_MODE_INSTRUCTIONS[data.mode]
         system_instruction = dedent(f"""
@@ -383,6 +394,7 @@ class BaseAIProvider(ABC):
             model=self.code_model_name,
             temperature=0.2,
             max_tokens=4000,
+            timeout=timeout,
         )
         if not isinstance(result, dict) or not EXPLAIN_CODE_REQUIRED_KEYS.issubset(result):
             raise ValueError("AI response is missing required fields.")

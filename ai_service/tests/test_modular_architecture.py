@@ -1,4 +1,5 @@
 import asyncio
+
 import sys
 from pathlib import Path
 from backend.services.job_tracker import JobStatusCache
@@ -230,25 +231,6 @@ def test_groq_provider_instance():
     assert provider.provider_name == "groq"
 
 
-def test_manager_generate_lesson_script_fallback():
-    req = LessonRequest(course="CS", topic="Sorting")
-
-    with (
-        patch(
-            "backend.services.providers.manager.gemini_provider.generate_lesson_script",
-            side_effect=RuntimeError("Gemini down"),
-        ),
-        patch(
-            "backend.services.providers.manager.groq_provider.generate_lesson_script",
-            return_value=("Groq sorting lesson.", "groq", "llama"),
-        ),
-    ):
-        script, prov, model = generate_lesson_script(req)
-
-        assert script == "Groq sorting lesson."
-        assert prov == "groq"
-
-
 # -------------------------------------------------------------
 # 5. Utils Tests
 # -------------------------------------------------------------
@@ -265,6 +247,25 @@ def test_cloud_storage_handles_disabled_without_exception():
     with patch("cloudinary.uploader.upload", side_effect=Exception("Network error")):
         url = upload_video("local.mp4", "test_id")
         assert url is None
+
+
+def test_manager_generate_lesson_script_fallback():
+    req = LessonRequest(course="CS", topic="Sorting")
+
+    with (
+        patch(
+            "backend.services.providers.manager.gemini_provider.generate_lesson_script",
+            side_effect=TimeoutError("Gemini timed out"),
+        ),
+        patch(
+            "backend.services.providers.manager.groq_provider.generate_lesson_script",
+            return_value=("Groq sorting lesson.", "groq", "llama"),
+        ),
+    ):
+        script, prov, model = generate_lesson_script(req)
+
+        assert script == "Groq sorting lesson."
+        assert prov == "groq"
 
 
 # -------------------------------------------------------------
