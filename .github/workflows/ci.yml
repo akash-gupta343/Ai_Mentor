@@ -99,6 +99,10 @@ jobs:
         working-directory: backend
         run: npm run lint
 
+      - name: Validate migration consistency
+        working-directory: backend
+        run: npm run db:migrate:check
+
       - name: Run tests
         working-directory: backend
         env:
