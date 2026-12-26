@@ -10,6 +10,7 @@ For shared HTTP error responses and status-code conventions, see [Error conventi
 | `GET`  | `/`                             | Basic service response used for readiness checks                 |
 | `POST` | `/generate`                     | Queue lesson script, narration, video, and subtitle generation   |
 | `POST` | `/generate-quiz`                | Generate a multiple-choice quiz from lesson text                 |
+| `POST` | `/generate-summary`             | Generate a lesson summary with an optional reading level         |
 | `POST` | `/explain-code`                 | Explain, debug, or optimize submitted code                       |
 | `GET`  | `/status/{job_id}`              | Return generation status and generated asset metadata            |
 | `GET`  | `/transcript/{filename}`        | Return a generated transcript                                    |
@@ -85,6 +86,47 @@ Generated media is stored locally during processing.
 curl "http://localhost:8000/voices?language=English&gender=Female"
 ```
 
+## Lesson Summary Generation
+
+The `POST /generate-summary` endpoint generates an introduction and key concepts for a given topic. It supports optional reading-level customization.
+
+### Request body
+
+```json
+{
+  "topic": "Python programming",
+  "reading_level": "beginner"
+}
+```
+
+### Request fields
+
+| Field           | Required | Description                                               |
+| --------------- | -------- | --------------------------------------------------------- |
+| `topic`         | Yes      | Lesson topic (1–200 characters).                          |
+| `reading_level` | No       | Reading level: `beginner`, `intermediate`, or `advanced`. |
+
+### Supported reading levels
+
+- **beginner:** Uses simple language, everyday examples, and minimal technical jargon.
+- **intermediate:** Uses technical terminology with supporting explanations.
+- **advanced:** Provides in-depth concepts, technical details, and mathematical foundations where relevant.
+
+The `reading_level` field is optional. If omitted, the existing default prompt behavior is preserved.
+
+Unsupported reading-level values, including `expert` and an empty string, return HTTP 422.
+
+### Response body
+
+```json
+{
+  "introduction": "An introduction to Python programming.",
+  "key_concepts": ["Python syntax", "Variables", "Data types"]
+}
+```
+
+The response schema remains unchanged regardless of the selected reading level.
+
 ## Generation workflow
 
 1. Validate the lesson request.
@@ -135,16 +177,9 @@ Supported levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`.
 
 ## Security notes
 
-Lesson, syllabus, quiz, and flashcard generation send fixed task instructions in
-the provider's system-instruction field and caller-controlled values as a
-separate, JSON-serialized user message. The system instructions tell the model
-to treat JSON values as untrusted content rather than instructions. JSON
-serialization preserves input as data but cannot guarantee resistance to every
-prompt injection.
+Lesson, syllabus, quiz, and flashcard generation send fixed task instructions in the provider's system-instruction field and caller-controlled values as a separate, JSON-serialized user message. The system instructions tell the model to treat JSON values as untrusted content rather than instructions. JSON serialization preserves input as data but cannot guarantee resistance to every prompt injection.
 
-Lesson preferences are validated against the supported fields
-`explanation_type`, `learning_style`, `teaching_pace`, `example_type`, and
-`focus_area`; unknown keys are rejected.
+Lesson preferences are validated against the supported fields `explanation_type`, `learning_style`, `teaching_pace`, `example_type`, and `focus_area`; unknown keys are rejected.
 
 - Never commit `.env` files, provider keys, database credentials, or generated authentication tokens.
 - Do not print raw request objects, generated secrets, full credential values, or provider authorization headers.

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
 class SummaryRequest(BaseModel):
     topic: str = Field(..., min_length=1, max_length=200)
+    reading_level: Literal["beginner", "intermediate", "advanced"] | None = None
 
     @field_validator("topic")
     @classmethod
