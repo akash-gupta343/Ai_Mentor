@@ -267,6 +267,7 @@ test("learning data returns ordered modules, lessons, content, and first current
     assert.deepEqual(options.order, [
       ["order", "ASC"],
       ["createdAt", "ASC"],
+      ["id", "ASC"],
     ]);
     Module.findOne = async () => ({ id: 10, courseId: 1 });
     return [{ id: 10, title: "Module One" }];
