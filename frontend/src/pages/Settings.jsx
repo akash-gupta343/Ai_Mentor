@@ -29,10 +29,10 @@ import {
 } from "lucide-react";
 import axios from "axios";
 import Preferences from "../components/Preferences";
-import { useTheme } from "../context/ThemeContext";
+import { useTheme, DEFAULT_THEME } from "../context/ThemeContext";
 import toast from "react-hot-toast";
 import { useTranslation } from "react-i18next";
-import i18n from "../i18n/index.js";
+import i18n, { DEFAULT_LOCALE } from "../i18n/index.js";
 import FloatingAssistant from "../components/common/FloatingAssistant.jsx";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import Modal from "../components/common/Modal";
@@ -61,6 +61,17 @@ const verifyImageUrl = (url) =>
 // ── Added Firebase Imports for Issue #390 Fix ───────────────────────────
 import { signOut } from "firebase/auth";
 import { auth } from "../firebase"; // Ensure this matches your project path to firebase config
+
+const DEFAULT_SETTINGS = {
+  notifications: {
+    emailNotifications: true,
+    pushNotifications: true,
+    courseUpdates: true,
+    discussionReplies: true,
+  },
+  security: { twoFactorAuth: false, loginAlerts: true },
+  appearance: { theme: DEFAULT_THEME, language: DEFAULT_LOCALE },
+};
 
 const NAV_KEYS = [
   { icon: User, key: "profile", labelKey: "settings.nav.profile" },
@@ -247,6 +258,8 @@ function MobileModal({ open, onBack, onClose, title, children }) {
 export default function Settings() {
   const { t } = useTranslation();
   const [originalNotifications, setOriginalNotifications] = useState(null);
+  const [originalAppearance, setOriginalAppearance] = useState(DEFAULT_SETTINGS.appearance);
+  const [settingsError, setSettingsError] = useState("");
   const { theme, setTheme, accessibilitySettings, setAccessibilitySettings } = useTheme();
   const [contactForm, setContactForm] = useState({ subject: "", message: "" });
   const [avatarFile, setAvatarFile] = useState(null);
@@ -267,16 +280,7 @@ export default function Settings() {
     email: "",
     bio: "",
   });
-  const [settingsData, setSettingsData] = useState({
-    notifications: {
-      emailNotifications: true,
-      pushNotifications: true,
-      courseUpdates: true,
-      discussionReplies: true,
-    },
-    security: { twoFactorAuth: false, loginAlerts: true },
-    appearance: { theme: "light", language: "en" },
-  });
+  const [settingsData, setSettingsData] = useState(DEFAULT_SETTINGS);
 
   const [loading, setLoading] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
@@ -549,13 +553,11 @@ export default function Settings() {
       setProfilePopup(true);
     } catch (error) {
       console.error("Error updating profile:", error.response?.data || error);
-      toast.error(getErrorMessage(error, "Failed to update profile."));
-      setFormData({
-        firstName: user.firstName || "",
-        lastName: user.lastName || "",
-        email: user.email || "",
-        bio: user.bio || "",
-      });
+      toast.error(
+        axios.isAxiosError(error) && error.response?.status === 401
+          ? "Your session has expired. Your edits are preserved — please sign in again to save."
+          : getErrorMessage(error, "Failed to update profile."),
+      );
     } finally {
       setLoading(false);
     }
@@ -669,6 +671,15 @@ export default function Settings() {
       });
   }, [user]);
 
+  const handleSettingsSaveError = (err, fallbackMessage) => {
+    const isUnauthorized = axios.isAxiosError(err) && err.response?.status === 401;
+    const message = isUnauthorized
+      ? "Your session has expired. Your changes are preserved — please sign in again to save."
+      : getErrorMessage(err, fallbackMessage);
+    setSettingsError(message);
+    toast.error(message);
+  };
+
   useEffect(() => {
     const fetchNotificationSettings = async () => {
       if (!user) {
@@ -677,25 +688,39 @@ export default function Settings() {
       }
       try {
         const token = localStorage.getItem("token");
-        const { data } = await axios.get("/api/users/settings", {
+        const { data } = await axios.get("/api/preferences/unified", {
           headers: { Authorization: `Bearer ${token}` },
         });
-        const notifications = data?.notifications
-          ? JSON.parse(JSON.stringify(data.notifications))
-          : null;
-        setSettingsData(data);
-        setOriginalNotifications(notifications);
-        if (data?.appearance?.language) i18n.changeLanguage(data.appearance.language);
+        const serverSettings = data?.settings || DEFAULT_SETTINGS;
+        const mergedSettings = {
+          notifications: { ...DEFAULT_SETTINGS.notifications, ...serverSettings.notifications },
+          security: { ...DEFAULT_SETTINGS.security, ...serverSettings.security },
+          appearance: { ...DEFAULT_SETTINGS.appearance, ...serverSettings.appearance },
+        };
+        setSettingsData(mergedSettings);
+        setOriginalNotifications({ ...mergedSettings.notifications });
+        setOriginalAppearance({ ...mergedSettings.appearance });
+        if (mergedSettings.appearance.theme) {
+          setTheme(mergedSettings.appearance.theme);
+        }
+        if (mergedSettings.appearance.language) {
+          i18n.changeLanguage(mergedSettings.appearance.language);
+        }
+        setSettingsError("");
       } catch (err) {
-        console.error("Failed to fetch notification settings:", err);
+        if (axios.isAxiosError(err) && err.response?.status === 401) {
+          setSettingsError(
+            "Your session has expired. Please sign in again to sync your preferences.",
+          );
+        } else {
+          console.error("Failed to fetch unified preferences:", err);
+        }
       } finally {
         setPageLoading(false);
       }
     };
-    fetchNotificationSettings().finally(() => {
-      setPageLoading(false);
-    });
-  }, [user]);
+    fetchNotificationSettings();
+  }, [user, setTheme]);
 
   useEffect(() => {
     if (!avatarFile) {
@@ -882,6 +907,18 @@ export default function Settings() {
           <div className="sticky bottom-0 flex flex-col-reverse justify-end gap-3 border-t border-border bg-card/95 px-5 py-4 backdrop-blur sm:flex-row sm:px-6 md:px-8">
             <button
               type="button"
+              onClick={() => {
+                if (!user) return;
+                setFormData({
+                  firstName: user.firstName || "",
+                  lastName: user.lastName || "",
+                  email: user.email || "",
+                  bio:
+                    user.bio ||
+                    "Passionate about AI and machine learning. Currently pursuing advanced courses in data science.",
+                });
+                setAvatarFile(null);
+              }}
               className="h-[42px] px-6 rounded-xl border border-border bg-card text-main text-[16px] font-medium font-sans hover:bg-canvas-alt transition-colors"
             >
               {t("common.cancel")}
@@ -966,43 +1003,77 @@ export default function Settings() {
             </div>
           ))}
         </div>
-        <div className="flex flex-col-reverse justify-end gap-3 border-t border-border bg-card px-5 py-4 sm:flex-row sm:px-6">
+        <div className="flex flex-col-reverse justify-between gap-3 border-t border-border bg-card px-5 py-4 sm:flex-row sm:items-center sm:px-6">
           <button
             type="button"
-            onClick={() => {
-              if (originalNotifications)
-                setSettingsData((prev) => ({
-                  ...prev,
-                  notifications: originalNotifications,
-                }));
-            }}
-            className="h-11 rounded-xl border border-border bg-card px-5 text-sm font-bold text-main transition hover:bg-canvas-alt"
-          >
-            {t("common.cancel")}
-          </button>
-          <button
             onClick={async () => {
               setLoading(true);
+              setSettingsError("");
               try {
                 const token = localStorage.getItem("token");
-                await axios.put(
-                  "/api/users/settings",
-                  { notifications: { ...settingsData.notifications } },
+                await axios.post(
+                  "/api/preferences/reset",
+                  { scope: "notifications" },
                   { headers: { Authorization: `Bearer ${token}` } },
                 );
-                toast.success("Notification settings updated successfully!");
-                setOriginalNotifications({ ...settingsData.notifications });
-              } catch {
-                toast.error("Failed to update settings. Please try again.");
+                setSettingsData((prev) => ({
+                  ...prev,
+                  notifications: { ...DEFAULT_SETTINGS.notifications },
+                }));
+                setOriginalNotifications({ ...DEFAULT_SETTINGS.notifications });
+                toast.success("Notification preferences reset to defaults.");
+              } catch (err) {
+                handleSettingsSaveError(err, "Failed to reset notification settings.");
               } finally {
                 setLoading(false);
               }
             }}
             disabled={loading}
-            className="h-11 rounded-xl bg-[#3867D6] px-5 hover:bg-[#315BC0] text-white hover:opacity-90 disabled:opacity-50"
+            className="h-11 rounded-xl border border-border bg-card px-4 text-sm font-semibold text-muted transition hover:bg-canvas-alt hover:text-main disabled:opacity-50"
           >
-            {loading ? t("common.saving") : t("common.save_changes")}
+            Reset to Default
           </button>
+          <div className="flex flex-col-reverse gap-3 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => {
+                if (originalNotifications) {
+                  setSettingsData((prev) => ({
+                    ...prev,
+                    notifications: { ...originalNotifications },
+                  }));
+                }
+                setSettingsError("");
+              }}
+              className="h-11 rounded-xl border border-border bg-card px-5 text-sm font-bold text-main transition hover:bg-canvas-alt"
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              onClick={async () => {
+                setLoading(true);
+                setSettingsError("");
+                try {
+                  const token = localStorage.getItem("token");
+                  await axios.put(
+                    "/api/preferences/unified",
+                    { settings: { notifications: { ...settingsData.notifications } } },
+                    { headers: { Authorization: `Bearer ${token}` } },
+                  );
+                  toast.success("Notification settings updated successfully!");
+                  setOriginalNotifications({ ...settingsData.notifications });
+                } catch (err) {
+                  handleSettingsSaveError(err, "Failed to update settings. Please try again.");
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              disabled={loading}
+              className="h-11 rounded-xl bg-[#3867D6] px-5 hover:bg-[#315BC0] text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {loading ? t("common.saving") : t("common.save_changes")}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1452,7 +1523,13 @@ export default function Settings() {
               ].map((themeOption) => (
                 <button
                   key={themeOption.value}
-                  onClick={() => setTheme(themeOption.value)}
+                  onClick={() => {
+                    setTheme(themeOption.value);
+                    setSettingsData((prev) => ({
+                      ...prev,
+                      appearance: { ...prev.appearance, theme: themeOption.value },
+                    }));
+                  }}
                   className={`group relative min-h-[150px] rounded-2xl border p-5 text-left transition-all duration-200 ${theme === themeOption.value ? "border-[#3867D6] bg-[#3867D6]/10 text-main shadow-sm ring-1 ring-[#3867D6]/20" : "border-border bg-canvas-alt text-muted hover:-translate-y-0.5 hover:border-[#3867D6]/60 hover:text-main hover:shadow-md"}`}
                 >
                   <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-xl shadow-sm transition-transform group-hover:scale-105">
@@ -1462,6 +1539,78 @@ export default function Settings() {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+        <div className="flex flex-col-reverse justify-between gap-3 border-t border-border bg-card px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+          <button
+            type="button"
+            onClick={async () => {
+              setLoading(true);
+              setSettingsError("");
+              try {
+                const token = localStorage.getItem("token");
+                await axios.post(
+                  "/api/preferences/reset",
+                  { scope: "appearance" },
+                  { headers: { Authorization: `Bearer ${token}` } },
+                );
+                setTheme(DEFAULT_THEME);
+                setSettingsData((prev) => ({
+                  ...prev,
+                  appearance: { ...prev.appearance, theme: DEFAULT_THEME },
+                }));
+                setOriginalAppearance((prev) => ({ ...prev, theme: DEFAULT_THEME }));
+                toast.success("Theme reset to default.");
+              } catch (err) {
+                handleSettingsSaveError(err, "Failed to reset appearance settings.");
+              } finally {
+                setLoading(false);
+              }
+            }}
+            disabled={loading}
+            className="h-11 rounded-xl border border-border bg-card px-4 text-sm font-semibold text-muted transition hover:bg-canvas-alt hover:text-main disabled:opacity-50"
+          >
+            Reset to Default
+          </button>
+          <div className="flex flex-col-reverse gap-3 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => {
+                setTheme(originalAppearance.theme || DEFAULT_THEME);
+                setSettingsData((prev) => ({
+                  ...prev,
+                  appearance: { ...prev.appearance, theme: originalAppearance.theme || DEFAULT_THEME },
+                }));
+                setSettingsError("");
+              }}
+              className="h-11 rounded-xl border border-border bg-card px-5 text-sm font-bold text-main transition hover:bg-canvas-alt"
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              onClick={async () => {
+                setLoading(true);
+                setSettingsError("");
+                try {
+                  const token = localStorage.getItem("token");
+                  await axios.put(
+                    "/api/preferences/unified",
+                    { settings: { appearance: { theme } } },
+                    { headers: { Authorization: `Bearer ${token}` } },
+                  );
+                  setOriginalAppearance((prev) => ({ ...prev, theme }));
+                  toast.success("Appearance settings updated successfully!");
+                } catch (err) {
+                  handleSettingsSaveError(err, "Failed to update appearance settings.");
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              disabled={loading}
+              className="h-11 rounded-xl bg-[#3867D6] px-5 hover:bg-[#315BC0] text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {loading ? t("common.saving") : t("common.save_changes")}
+            </button>
           </div>
         </div>
       </div>
@@ -1599,38 +1748,87 @@ export default function Settings() {
             </select>
           </div>
         </div>
-        <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 sm:gap-4 pt-6 border-t border-border mt-6">
+        <div className="flex flex-col-reverse justify-between gap-3 pt-6 border-t border-border mt-6 sm:flex-row sm:items-center">
           <button
             type="button"
-            className="h-[50px] px-6 rounded-xl border border-border bg-card text-main text-[16px] font-medium font-sans hover:bg-canvas-alt"
-          >
-            {t("common.cancel")}
-          </button>
-          <button
             onClick={async () => {
               setLoading(true);
+              setSettingsError("");
               try {
                 const token = localStorage.getItem("token");
-                await axios.put(
-                  "/api/users/settings",
-                  {
-                    appearance: { language: settingsData.appearance.language },
-                  },
+                await axios.post(
+                  "/api/preferences/reset",
+                  { scope: "language" },
                   { headers: { Authorization: `Bearer ${token}` } },
                 );
-                i18n.changeLanguage(settingsData.appearance.language);
-                toast.success("Language settings updated successfully!");
-              } catch {
-                toast.error("Failed to update settings. Please try again.");
+                setSettingsData((prev) => ({
+                  ...prev,
+                  appearance: { ...prev.appearance, language: DEFAULT_LOCALE },
+                }));
+                setOriginalAppearance((prev) => ({ ...prev, language: DEFAULT_LOCALE }));
+                i18n.changeLanguage(DEFAULT_LOCALE);
+                toast.success("Language reset to default.");
+              } catch (err) {
+                handleSettingsSaveError(err, "Failed to reset language settings.");
               } finally {
                 setLoading(false);
               }
             }}
             disabled={loading}
-            className="h-11 rounded-xl bg-[#3867D6] px-5 hover:bg-[#315BC0] text-white text-[16px] font-medium font-sans hover:opacity-90 disabled:opacity-50"
+            className="h-11 rounded-xl border border-border bg-card px-4 text-sm font-semibold text-muted transition hover:bg-canvas-alt hover:text-main disabled:opacity-50"
           >
-            {loading ? t("common.saving") : t("common.save_changes")}
+            Reset to Default
           </button>
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsData((prev) => ({
+                  ...prev,
+                  appearance: {
+                    ...prev.appearance,
+                    language: originalAppearance.language || DEFAULT_LOCALE,
+                  },
+                }));
+                setSettingsError("");
+              }}
+              className="h-[50px] px-6 rounded-xl border border-border bg-card text-main text-[16px] font-medium font-sans hover:bg-canvas-alt"
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              onClick={async () => {
+                setLoading(true);
+                setSettingsError("");
+                try {
+                  const token = localStorage.getItem("token");
+                  await axios.put(
+                    "/api/preferences/unified",
+                    {
+                      settings: {
+                        appearance: { language: settingsData.appearance.language },
+                      },
+                    },
+                    { headers: { Authorization: `Bearer ${token}` } },
+                  );
+                  i18n.changeLanguage(settingsData.appearance.language);
+                  setOriginalAppearance((prev) => ({
+                    ...prev,
+                    language: settingsData.appearance.language,
+                  }));
+                  toast.success("Language settings updated successfully!");
+                } catch (err) {
+                  handleSettingsSaveError(err, "Failed to update settings. Please try again.");
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              disabled={loading}
+              className="h-11 rounded-xl bg-[#3867D6] px-5 hover:bg-[#315BC0] text-white text-[16px] font-medium font-sans hover:opacity-90 disabled:opacity-50"
+            >
+              {loading ? t("common.saving") : t("common.save_changes")}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -2034,6 +2232,14 @@ export default function Settings() {
 
             {/* ── Desktop main content ── */}
             <main className="hidden min-w-0 flex-1 lg:block">
+              {settingsError && (
+                <div
+                  role="alert"
+                  className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-300"
+                >
+                  {settingsError}
+                </div>
+              )}
               {renderPanel(activeSetting, "desktop")}
               <FloatingAssistant
                 page="settings"

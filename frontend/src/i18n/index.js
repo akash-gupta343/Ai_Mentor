@@ -13,6 +13,16 @@ import ru from "./locales/ru.json";
 import ja from "./locales/ja.json";
 import de from "./locales/de.json";
 
+export const DEFAULT_LOCALE = "en";
+
+export const SUPPORTED_LOCALES = ["en", "es", "zh", "hi", "ar", "pt", "fr", "ru", "ja", "de"];
+
+const applyDocumentLocale = (lng) => {
+  const normalized = SUPPORTED_LOCALES.includes(lng) ? lng : DEFAULT_LOCALE;
+  document.documentElement.dir = normalized === "ar" ? "rtl" : "ltr";
+  document.documentElement.lang = normalized;
+};
+
 i18n
   .use(LanguageDetector)
   .use(initReactI18next)
@@ -29,7 +39,8 @@ i18n
       ja: { translation: ja },
       de: { translation: de },
     },
-    fallbackLng: "en",
+    fallbackLng: DEFAULT_LOCALE,
+    supportedLngs: SUPPORTED_LOCALES,
     detection: {
       order: ["localStorage", "navigator"],
       caches: ["localStorage"],
@@ -40,10 +51,10 @@ i18n
     },
   });
 
-// Apply RTL for Arabic
+// Apply initial direction and language, and keep RTL synced for Arabic
+applyDocumentLocale(i18n.resolvedLanguage || i18n.language);
 i18n.on("languageChanged", (lng) => {
-  document.documentElement.dir = lng === "ar" ? "rtl" : "ltr";
-  document.documentElement.lang = lng;
+  applyDocumentLocale(lng);
 });
 
 export default i18n;

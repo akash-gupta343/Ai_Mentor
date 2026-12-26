@@ -84,6 +84,14 @@ export const buildAIPromptFromPreferences = (preferences) => {
   `.trim();
 };
 
+export const DEFAULT_PREFERENCES = {
+  explanation_type: "balanced",
+  learning_style: "step_by_step",
+  teaching_pace: "moderate",
+  example_type: "real_life",
+  focus_area: "concepts",
+};
+
 let moduleCache = { token: null, data: null, hasExisting: null, loaded: false };
 
 const ProgressBar = ({ current, total }) => {
@@ -214,6 +222,10 @@ export default function Preferences({ mode = "modal", onSuccess }) {
 
     try {
       const token = localStorage.getItem("token");
+      if (!token) {
+        setError("Your session has expired. Please sign in again to save your preferences.");
+        return;
+      }
 
       if (hasExisting) {
         await axios.put("/api/preferences", preferences, {
@@ -228,17 +240,28 @@ export default function Preferences({ mode = "modal", onSuccess }) {
 
       moduleCache = {
         token,
-        data: preferences,
+        data: { ...preferences },
         hasExisting: true,
         loaded: true,
       };
 
       if (onSuccess) onSuccess();
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to save preferences"));
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        setError(
+          "Your session has expired. Your selections are preserved — please sign in again to save.",
+        );
+      } else {
+        setError(getErrorMessage(err, "Failed to save preferences"));
+      }
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleResetDefaults = () => {
+    setPreferences({ ...DEFAULT_PREFERENCES });
+    setError("");
   };
 
   const handleSkip = () => {
@@ -368,13 +391,26 @@ export default function Preferences({ mode = "modal", onSuccess }) {
           </div>
         )}
 
-        <div className="mt-5 flex shrink-0 items-center justify-between border-t border-border pt-5">
-          <button
-            onClick={handleBack}
-            className={`text-gray-400 dark:text-gray-500 font-medium hover:text-gray-600 dark:hover:text-gray-300 px-2 transition-colors ${stepIndex === 0 ? "invisible" : ""}`}
-          >
-            {t("preferences.back")}
-          </button>
+        <div className="mt-5 flex shrink-0 items-center justify-between gap-3 border-t border-border pt-5">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleBack}
+              className={`text-gray-400 dark:text-gray-500 font-medium hover:text-gray-600 dark:hover:text-gray-300 px-2 transition-colors ${stepIndex === 0 ? "invisible" : ""}`}
+            >
+              {t("preferences.back")}
+            </button>
+            {!isModal && (
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                disabled={isSaving}
+                className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted transition hover:bg-canvas-alt hover:text-main disabled:opacity-50"
+              >
+                Reset to Defaults
+              </button>
+            )}
+          </div>
           <button
             onClick={handleNext}
             disabled={!hasSelection || isSaving}

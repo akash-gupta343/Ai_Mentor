@@ -2,16 +2,34 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 
 const ThemeContext = createContext();
 
-const DEFAULT_ACCESSIBILITY_SETTINGS = {
+export const DEFAULT_THEME = "auto";
+
+export const SUPPORTED_THEMES = ["light", "dark", "auto"];
+
+export const DEFAULT_ACCESSIBILITY_SETTINGS = {
   reducedMotion: false,
   textScale: "normal",
   highContrast: false,
 };
 
+const normalizeTheme = (value) => (SUPPORTED_THEMES.includes(value) ? value : DEFAULT_THEME);
+
 export const ThemeProvider = ({ children }) => {
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem("theme") || "auto";
+  const [theme, setThemeState] = useState(() => {
+    return normalizeTheme(localStorage.getItem("theme"));
   });
+
+  const setTheme = (nextTheme) => {
+    setThemeState((prev) => {
+      const resolved = typeof nextTheme === "function" ? nextTheme(prev) : nextTheme;
+      return normalizeTheme(resolved);
+    });
+  };
+
+  const resetThemeAndAccessibility = () => {
+    setThemeState(DEFAULT_THEME);
+    setAccessibilitySettings({ ...DEFAULT_ACCESSIBILITY_SETTINGS });
+  };
 
   const [accessibilitySettings, setAccessibilitySettings] = useState(() => {
     try {
@@ -69,6 +87,7 @@ export const ThemeProvider = ({ children }) => {
         isDark,
         accessibilitySettings,
         setAccessibilitySettings,
+        resetThemeAndAccessibility,
       }}
     >
       {children}

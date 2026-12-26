@@ -82,24 +82,70 @@ export const courseProgressSchema = z.object({
     .optional(),
 });
 
-export const updateSettingsSchema = z.object({
-  notifications: z
-    .object({
-      email: z.boolean().optional(),
-      push: z.boolean().optional(),
-    })
-    .optional(),
-  security: z
-    .object({
-      twoFactor: z.boolean().optional(),
-    })
-    .optional(),
-  appearance: z
-    .object({
-      theme: z.enum(["light", "dark", "system"]).optional(),
-    })
-    .optional(),
-});
+const ALLOWED_EXPLANATION_TYPES = ["simple", "balanced", "detailed", "expert"];
+const ALLOWED_LEARNING_STYLES = ["step_by_step", "concept_first", "real_world", "problem_solving"];
+const ALLOWED_TEACHING_PACES = ["slow", "moderate", "fast", "adaptive"];
+const ALLOWED_EXAMPLE_TYPES = ["real_life", "technical", "visual", "minimal"];
+const ALLOWED_FOCUS_AREAS = ["concepts", "practical", "coding", "exams"];
+const ALLOWED_THEMES = ["light", "dark", "auto", "system"];
+const ALLOWED_LOCALES = ["en", "es", "zh", "hi", "ar", "pt", "fr", "ru", "ja", "de"];
+
+export const learningPreferencesSchema = z
+  .object({
+    explanation_type: z.enum(ALLOWED_EXPLANATION_TYPES),
+    learning_style: z.enum(ALLOWED_LEARNING_STYLES),
+    teaching_pace: z.enum(ALLOWED_TEACHING_PACES),
+    example_type: z.enum(ALLOWED_EXAMPLE_TYPES),
+    focus_area: z.enum(ALLOWED_FOCUS_AREAS),
+  })
+  .strict({ message: "Unknown fields are not allowed in preferences" });
+
+export const updateSettingsSchema = z
+  .object({
+    notifications: z
+      .object({
+        email: z.boolean().optional(),
+        push: z.boolean().optional(),
+        emailNotifications: z.boolean().optional(),
+        pushNotifications: z.boolean().optional(),
+        courseUpdates: z.boolean().optional(),
+        discussionReplies: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    security: z
+      .object({
+        twoFactor: z.boolean().optional(),
+        twoFactorAuth: z.boolean().optional(),
+        loginAlerts: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    appearance: z
+      .object({
+        theme: z.enum(ALLOWED_THEMES).optional(),
+        language: z.enum(ALLOWED_LOCALES).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict({ message: "Unknown fields are not allowed in settings" });
+
+export const unifiedPreferencesSchema = z
+  .object({
+    learning: learningPreferencesSchema.partial().optional(),
+    settings: updateSettingsSchema.optional(),
+  })
+  .strict({ message: "Unknown fields are not allowed in unified preferences" })
+  .refine((data) => Boolean(data.learning || data.settings), {
+    message: "At least one preference section must be provided",
+  });
+
+export const resetPreferencesSchema = z
+  .object({
+    scope: z.enum(["all", "learning", "notifications", "appearance", "language"]).optional(),
+  })
+  .strict();
 
 export const removeCourseSchema = z.object({
   courseId: positiveIntId("Course ID"),
