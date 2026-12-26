@@ -25,9 +25,9 @@ vi.mock("../context/AuthContext", () => {
 
 // Minimal player: attaches the video ref and shows the shortcut-driven mute state.
 vi.mock("../components/video/VideoPlayer", () => ({
-  default: ({ videoRef, isMuted, title, moduleTitle }) => (
+  default: ({ videoRef, handleProgress, isMuted, title, moduleTitle }) => (
     <div>
-      <video ref={videoRef} />
+      <video ref={videoRef} onTimeUpdate={handleProgress} />
       <span data-testid="muted">{String(!!isMuted)}</span>
       <span data-testid="player-title">{title}</span>
       <span data-testid="player-module">{moduleTitle}</span>
@@ -139,6 +139,22 @@ describe("Lesson transcript", () => {
     fireEvent.click(screen.getByRole("button", { name: "learning.transcript" }));
     fireEvent.click(screen.getByRole("button", { name: /Neural networks learn patterns!/ }));
     expect(document.querySelector("video").currentTime).toBe(10);
+  });
+  it("highlights the active transcript cue when playback time changes", async () => {
+    await renderWithTranscript();
+
+    fireEvent.click(screen.getByRole("button", { name: "learning.transcript" }));
+
+    const video = document.querySelector("video");
+    video.currentTime = 15;
+
+    fireEvent.timeUpdate(video);
+
+    const firstCue = screen.getByRole("button", { name: /Welcome to the lesson\./ });
+    const secondCue = screen.getByRole("button", { name: /Neural networks learn patterns!/ });
+
+    expect(firstCue.getAttribute("aria-current")).not.toBe("true");
+    expect(secondCue.getAttribute("aria-current")).toBe("true");
   });
 
   it("does not trigger player shortcuts while a transcript control has focus", async () => {

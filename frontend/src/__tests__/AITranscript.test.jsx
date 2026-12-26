@@ -80,6 +80,44 @@ describe("AITranscript", () => {
     ).toBeNull();
   });
 
+  it("renders transcript segments in timestamp order", () => {
+    const captions = [
+      { start: 20, end: 30, text: "Third sentence." },
+      { start: 0, end: 10, text: "First sentence." },
+      { start: 10, end: 20, text: "Second sentence." },
+    ];
+
+    renderPanel({ captions });
+
+    const buttons = screen
+      .getAllByRole("button")
+      .filter((button) => button.classList.contains("lw-cue"));
+
+    expect(buttons.map((button) => button.textContent.trim())).toEqual([
+      "0:00First sentence.",
+      "0:10Second sentence.",
+      "0:20Third sentence.",
+    ]);
+  });
+
+  it("does not render segments with invalid timestamps", () => {
+    const captions = [
+      { start: 0, end: 10, text: "Valid sentence." },
+      { start: NaN, end: 20, text: "Invalid start." },
+      { start: 20, end: 20, text: "Invalid duration." },
+      { start: -5, end: 5, text: "Negative start." },
+      { start: null, end: 10, text: "Null segment." },
+    ];
+
+    renderPanel({ captions });
+
+    expect(screen.getByText("Valid sentence.")).toBeTruthy();
+    expect(screen.queryByText("Invalid start.")).toBeNull();
+    expect(screen.queryByText("Invalid duration.")).toBeNull();
+    expect(screen.queryByText("Negative start.")).toBeNull();
+    expect(screen.queryByText("Null segment.")).toBeNull();
+  });
+
   it("shows an unavailable message when there is no transcript", () => {
     renderPanel({ captions: [] });
     expect(screen.getByText("learning.no_transcript")).toBeTruthy();
