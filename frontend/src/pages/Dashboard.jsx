@@ -4,22 +4,26 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import ContinueLearningCard from "../components/dashboard/ContinueLearningCard";
 import {
-  ArrowRight,
   Award,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock3,
-  GraduationCap,
   Play,
-  Sparkles,
 } from "lucide-react";
 import Preferences from "../components/Preferences";
 import FloatingAssistant from "../components/common/FloatingAssistant";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import CourseCardMeta from "../components/common/CourseCardMeta";
 import LearningActivityCard from "../components/dashboard/LearningActivityCard";
+import {
+  ACTIVITY_TIME_ZONE,
+  buildDailyActivity,
+  buildWeeklyActivity,
+  calculateStreaks,
+  getTodayDateKey,
+} from "../components/dashboard/learningActivityData";
 import MeetAiMentorCard from "../components/dashboard/MeetAiMentorCard";
 import TodaysLearningPlan from "../components/dashboard/TodaysLearningPlan";
 import RecentActivityCard from "../components/dashboard/RecentActivityCard";
@@ -30,6 +34,7 @@ import UpcomingLiveSession from "../components/UpcomingLiveSession";
 import RecommendedForYou from "../components/RecommendedForYou";
 import { Helmet } from "react-helmet-async";
 import toast from "react-hot-toast";
+import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
 
 const BLUE_BUTTON =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-[#3867D6] px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:bg-[#315BC0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3867D6] focus-visible:ring-offset-2";
@@ -47,10 +52,9 @@ const artworkFor = (title = "") => {
     "Full Stack Web Development": "/AI_Tutor_New_UI/Dashboard/full_stack_web_dev.png",
     "Full Stack Web Dev": "/AI_Tutor_New_UI/Dashboard/full_stack_web_dev.png",
   };
+
   return artwork[title] || "/AI_Tutor_New_UI/Dashboard/logo.png";
 };
-
-import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
 
 const purchasedId = (entry) => entry?.id ?? entry?.courseId ?? entry?.course?.id;
 const matchesCourse = (entry, id) => String(purchasedId(entry)) === String(id);
@@ -58,16 +62,53 @@ const matchesCourse = (entry, id) => String(purchasedId(entry)) === String(id);
 const Dashboard = () => {
   const { user, fetchUserProfile } = useAuth();
   const navigate = useNavigate();
+
   const [courses, setCourses] = useState([]);
   const [certificateData, setCertificateData] = useState(null);
   const [analyticsData, setAnalyticsData] = useState(null);
   const [statsCardsData, setStatsCardsData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [coursesLoadFailed, setCoursesLoadFailed] = useState(false);
-  const [learningStreak] = useState(() => {
-    const stored = Number.parseInt(localStorage.getItem("streak") || "0", 10);
-    return Number.isFinite(stored) ? Math.max(0, stored) : 0;
-  });
+
+  // Refresh the date key so streaks update after midnight in India.
+  const [todayDateKey, setTodayDateKey] = useState(() =>
+    getTodayDateKey(new Date(), ACTIVITY_TIME_ZONE),
+  );
+
+  useEffect(() => {
+    const updateTodayDateKey = () => {
+      const nextDateKey = getTodayDateKey(new Date(), ACTIVITY_TIME_ZONE);
+
+      setTodayDateKey((currentDateKey) =>
+        currentDateKey === nextDateKey ? currentDateKey : nextDateKey,
+      );
+    };
+
+    const intervalId = window.setInterval(updateTodayDateKey, 60 * 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const studySessions = useMemo(() => {
+    if (Array.isArray(analyticsData?.studySessions)) return analyticsData.studySessions;
+    if (Array.isArray(user?.analytics?.studySessions)) return user.analytics.studySessions;
+    return [];
+  }, [analyticsData?.studySessions, user?.analytics?.studySessions]);
+
+  const dailyActivity = useMemo(
+    () => buildDailyActivity(studySessions, ACTIVITY_TIME_ZONE),
+    [studySessions],
+  );
+
+  const streaks = useMemo(() => {
+    // todayDateKey changes at midnight and triggers recalculation.
+    return calculateStreaks(
+      dailyActivity,
+      new Date(`${todayDateKey}T06:30:00.000Z`),
+      ACTIVITY_TIME_ZONE,
+    );
+  }, [dailyActivity, todayDateKey]);
+  const learningStreak = streaks.currentStreak;
 
   useEffect(() => {
     if (!loading) {
@@ -79,7 +120,11 @@ const Dashboard = () => {
     const load = async () => {
       try {
         const token = localStorage.getItem("token");
-        const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+        const headers = {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        };
+
         const [coursesResult, certificateResult, analyticsResult, statsResult] =
           await Promise.allSettled([
             apiFetch("/api/courses", { headers }),
@@ -121,6 +166,7 @@ const Dashboard = () => {
         setLoading(false);
       }
     };
+
     load();
   }, []);
 
@@ -134,6 +180,7 @@ const Dashboard = () => {
           const purchase = user?.purchasedCourses?.find((entry) => matchesCourse(entry, course.id));
           const total = parseLessonCount(course);
           const completed = purchase?.progress?.completedLessons?.length || 0;
+
           return {
             ...course,
             purchase,
@@ -148,81 +195,37 @@ const Dashboard = () => {
   const inProgress = enrolledCourses.filter(
     (course) => course.completed > 0 && course.completed < course.total,
   );
+
   const completed = enrolledCourses.filter(
     (course) => course.total > 0 && course.completed >= course.total,
   );
+
   const continueCourse = inProgress[0] || enrolledCourses[0];
+
   const certificateCount =
     certificateData?.stats?.certificatesEarned ??
     statsCardsData?.certificates ??
     user?.analytics?.certificates ??
     0;
+
   const totalHours =
     analyticsData?.totalHours ?? statsCardsData?.hoursLearned ?? user?.analytics?.totalHours;
 
   const weeklyActivity = useMemo(() => {
-    if (
-      Array.isArray(user?.analytics?.weeklyActivity) &&
-      user.analytics.weeklyActivity.length > 0
-    ) {
-      return user.analytics.weeklyActivity;
-    }
+    // Use the refreshed date key to recalculate the current week.
+    return buildWeeklyActivity(
+      dailyActivity,
+      new Date(`${todayDateKey}T06:30:00.000Z`),
+      ACTIVITY_TIME_ZONE,
+    );
+  }, [dailyActivity, todayDateKey]);
 
-    const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const dayHoursMap = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 };
-
-    const sessions = Array.isArray(analyticsData?.studySessions)
-      ? analyticsData.studySessions
-      : Array.isArray(user?.analytics?.studySessions)
-        ? user.analytics.studySessions
-        : [];
-
-    const now = new Date();
-    const startOfWeek = new Date(now);
-    const day = startOfWeek.getDay();
-    const diff = startOfWeek.getDate() - day + (day === 0 ? -6 : 1);
-    startOfWeek.setDate(diff);
-    startOfWeek.setHours(0, 0, 0, 0);
-
-    sessions.forEach((s) => {
-      const sessionDate = new Date(s.date);
-      if (sessionDate >= startOfWeek) {
-        const dName = sessionDate.toLocaleDateString("en-US", { weekday: "short" });
-        if (dayHoursMap[dName] != null) {
-          dayHoursMap[dName] += Number(s.hours || s.duration || 0);
-        }
-      }
-    });
-
-    if (Object.values(dayHoursMap).every((v) => v === 0) && user?.purchasedCourses?.length) {
-      user.purchasedCourses.forEach((c) => {
-        if (c.progress?.lastWatched) {
-          const watchedDate = new Date(c.progress.lastWatched);
-          if (watchedDate >= startOfWeek) {
-            const dName = watchedDate.toLocaleDateString("en-US", { weekday: "short" });
-            if (dayHoursMap[dName] != null) {
-              const compCount = c.progress.completedLessons?.length || 1;
-              dayHoursMap[dName] += parseFloat((compCount * 0.5).toFixed(1));
-            }
-          }
-        }
-      });
-    }
-
-    return days.map((d) => ({
-      day: d,
-      hours: parseFloat((dayHoursMap[d] || 0).toFixed(1)),
-    }));
-  }, [user?.analytics, analyticsData, user?.purchasedCourses]);
-
-  const weeklySummary = useMemo(() => {
-    if (user?.analytics?.weeklySummary) return user.analytics.weeklySummary;
-    const totalWeeklyHours = weeklyActivity.reduce((sum, d) => sum + Number(d.hours || 0), 0);
-    return {
-      hours: totalWeeklyHours,
-      changePercent: totalWeeklyHours > 0 ? 15 : null,
-    };
-  }, [user?.analytics?.weeklySummary, weeklyActivity]);
+  const weeklySummary = useMemo(
+    () => ({
+      hours: weeklyActivity.reduce((sum, entry) => sum + Number(entry.hours || 0), 0),
+    }),
+    [weeklyActivity],
+  );
 
   const upcomingSessions = Array.isArray(user?.upcomingSessions) ? user.upcomingSessions : [];
 
@@ -251,10 +254,13 @@ const Dashboard = () => {
     if (!targetCourse && enrolledCourses.length === 0) {
       try {
         const response = await apiFetch("/api/courses/my-courses");
+
         if (!response || !response.ok) {
           throw new Error(`My courses API failed: ${response?.status}`);
         }
+
         const myEnrolled = await response.json();
+
         if (Array.isArray(myEnrolled) && myEnrolled.length > 0) {
           const mapped = myEnrolled.map((course) => {
             const purchase = user?.purchasedCourses?.find((entry) =>
@@ -262,13 +268,16 @@ const Dashboard = () => {
             );
             const total = parseLessonCount(course);
             const completed = purchase?.progress?.completedLessons?.length || 0;
+
             return {
               ...course,
               total,
               completed,
             };
           });
+
           targetCourse = selectEligibleAICourse(mapped);
+
           if (!targetCourse) {
             toast.error("No eligible lessons available in your enrolled courses.");
             return;
@@ -299,6 +308,7 @@ const Dashboard = () => {
 
   const enrollAndPreview = async (course) => {
     if (!user) return navigate("/login");
+
     try {
       if (Number(course.priceValue || 0) === 0) {
         await apiFetch("/api/users/purchase-course", {
@@ -309,9 +319,11 @@ const Dashboard = () => {
           },
           body: JSON.stringify({ courseId: course.id, courseTitle: course.title }),
         });
+
         if (typeof fetchUserProfile === "function") await fetchUserProfile();
         window.dispatchEvent(new Event("refreshCourses"));
       }
+
       navigate(`/course-preview/${course.id}`);
     } catch (error) {
       console.error("Enroll and preview error:", error);
@@ -342,6 +354,7 @@ const Dashboard = () => {
           content="Track learning progress, enrolled courses and certificates on UptoSkills."
         />
       </Helmet>
+
       <Preferences key={localStorage.getItem("token")} mode="modal" />
 
       <div className="dashboard-content-inner mx-auto max-w-[1500px] space-y-6">
@@ -380,7 +393,13 @@ const Dashboard = () => {
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]">
           <div className="flex flex-col gap-6">
-            <LearningActivityCard data={weeklyActivity} summary={weeklySummary} />
+            <LearningActivityCard
+              data={weeklyActivity}
+              summary={weeklySummary}
+              dailyActivity={dailyActivity}
+              streaks={streaks}
+              timeZone={ACTIVITY_TIME_ZONE}
+            />
 
             <div className="grid flex-1 gap-6 md:grid-cols-2">
               <TodaysLearningPlan
@@ -401,7 +420,7 @@ const Dashboard = () => {
         <RecentActivityCard
           purchasedCourses={user?.purchasedCourses || []}
           enrolledCourses={enrolledCourses}
-          studySessions={analyticsData?.studySessions || []}
+          studySessions={studySessions}
           certificateData={certificateData}
         />
 
@@ -413,6 +432,7 @@ const Dashboard = () => {
               </p>
               <h2 className="mt-1 text-xl font-extrabold text-main">Popular courses</h2>
             </div>
+
             <div className="flex gap-2">
               <button
                 type="button"
@@ -426,6 +446,7 @@ const Dashboard = () => {
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
+
               <button
                 type="button"
                 aria-label="Next courses"
@@ -440,6 +461,7 @@ const Dashboard = () => {
               </button>
             </div>
           </div>
+
           <div
             id="dashboardCourseSlider"
             className="dashboard-course-slider scrollbar-hide flex snap-x gap-5 overflow-x-auto pb-4"
@@ -448,6 +470,7 @@ const Dashboard = () => {
               const enrolled = user?.purchasedCourses?.some((entry) =>
                 matchesCourse(entry, course.id),
               );
+
               return (
                 <article
                   key={course.id}
@@ -459,21 +482,25 @@ const Dashboard = () => {
                       alt={course.title}
                       className="course-artwork h-full w-full object-cover transition duration-300 group-hover:scale-[1.025]"
                     />
+
                     <div className="absolute bottom-3 right-3">
                       <CourseCardMeta courseId={course.id} />
                     </div>
                   </div>
+
                   <div className="p-5">
                     <h3 className="line-clamp-2 font-extrabold text-main">{course.title}</h3>
                     <p className="mt-2 text-sm text-muted">
                       {course.lessons || "Lessons available"} · {course.level || "All levels"}
                     </p>
+
                     <div className="mt-5 flex items-center justify-between gap-3">
                       <span
                         className={`font-extrabold ${Number(course.priceValue || 0) === 0 ? "text-emerald-500" : "text-main"}`}
                       >
                         {Number(course.priceValue || 0) === 0 ? "Free" : `₹${course.priceValue}`}
                       </span>
+
                       <button
                         type="button"
                         onClick={() =>
@@ -499,10 +526,12 @@ const Dashboard = () => {
               </p>
               <h2 className="mt-1 text-xl font-extrabold text-main">Course progress</h2>
             </div>
+
             <Link to="/courses" className="text-sm font-bold text-[#3867D6]">
               View all →
             </Link>
           </div>
+
           {enrolledCourses.length ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {enrolledCourses.slice(0, 3).map((course) => (
@@ -517,14 +546,17 @@ const Dashboard = () => {
                       alt=""
                       className="h-16 w-16 rounded-xl object-cover"
                     />
+
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate font-extrabold text-main">{course.title}</h3>
                       <p className="mt-1 text-xs text-muted">
                         {course.completed}/{course.total || 0} lessons
                       </p>
                     </div>
+
                     <BookOpen className="h-5 w-5 text-[#3867D6]" />
                   </div>
+
                   <div className="mt-4 h-2 overflow-hidden rounded-full bg-border">
                     <div
                       className="h-full rounded-full bg-[#3867D6]"
@@ -541,6 +573,7 @@ const Dashboard = () => {
 
         <RecommendedForYou />
       </div>
+
       <FloatingAssistant />
     </main>
   );

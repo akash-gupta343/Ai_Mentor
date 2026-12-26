@@ -428,7 +428,6 @@ test("getStatsCards returns the published course count", async () => {
   };
   const { state, res } = response();
   await getStatsCards({}, res);
-  await getStatsCards({}, res);
   assert.deepEqual(state.body, {
     totalCourses: 7,
     completedCourses: 0,
