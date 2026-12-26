@@ -49,6 +49,6 @@
     "eslint": "^10.13.0",
     "globals": "^17.15.0",
     "ioredis-mock": "^8.13.1",
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.11"
   }
 }

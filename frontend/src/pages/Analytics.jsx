@@ -381,6 +381,7 @@ const Analytics = () => {
     (acc, session) => acc + (session.hours || session.duration || 0),
     0,
   );
+  const formattedTotalStudyTime = totalStudyTime === 0 ? "0" : totalStudyTime.toFixed(1);
 
   const prevEnd = new Date(rangeStart);
   prevEnd.setDate(prevEnd.getDate() - 1);
