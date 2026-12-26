@@ -185,6 +185,10 @@ def generate_quiz(data: QuizRequest) -> QuizResponse | dict[str, Any]:
     return {"questions": []}
 
 
+def normalize_question(question: str) -> str:
+    return " ".join(question.split()).casefold()
+
+
 def generate_flashcards(data: FlashcardRequest) -> list[Flashcard]:
     """Generate study flashcards with Gemini and Groq fallback across up to 2 attempts."""
     system_instruction = f"""
@@ -233,7 +237,7 @@ def generate_flashcards(data: FlashcardRequest) -> list[Flashcard]:
                 raise ValueError(f"Expected exactly {data.count} flashcards.")
 
             cards = [Flashcard.model_validate(card) for card in flashcard_data]
-            if len({card.front.strip().casefold() for card in cards}) != data.count:
+            if len({normalize_question(card.front) for card in cards}) != data.count:
                 raise ValueError("Flashcard questions must be unique.")
 
             return [
