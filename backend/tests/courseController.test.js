@@ -6,8 +6,18 @@ process.env.NODE_ENV = "test";
 const associations = await import("../models/modelAssociations.js");
 const { Course, Module, Lesson, LessonContent, CourseWishlist } = associations;
 const { sequelize } = await import("../config/db.js");
-const { addLessonsSchema, updateLessonVideoSchema, getCoursesQuerySchema } =
-  await import("../schemas/courseSchema.js");
+const {
+  addLessonsSchema,
+  updateLessonVideoSchema,
+  getCoursesQuerySchema,
+  courseFeedbackParamsSchema,
+  submitFeedbackSchema,
+  getFeedbackQuerySchema,
+  MAX_REVIEW_LENGTH,
+} = await import("../schemas/courseSchema.js");
+const { default: CourseFeedback } = await import("../models/CourseFeedback.js");
+const { submitFeedback, getCourseFeedback, getMyFeedback, deleteFeedback } =
+  await import("../controllers/feedbackController.js");
 const { Op } = await import("sequelize");
 const validate = (await import("../middleware/validate.js")).default;
 const { protect, admin } = await import("../middleware/authMiddleware.js");
@@ -43,6 +53,11 @@ const originals = {
   lessonFindAll: Lesson.findAll,
   lessonMax: Lesson.max,
   lessonCreate: Lesson.create,
+  courseUpdate: Course.update,
+  feedbackFindOrCreate: CourseFeedback.findOrCreate,
+  feedbackFindAndCountAll: CourseFeedback.findAndCountAll,
+  feedbackFindAll: CourseFeedback.findAll,
+  feedbackFindOne: CourseFeedback.findOne,
   transaction: sequelize.transaction,
   wishlistFindOrCreate: CourseWishlist.findOrCreate,
   wishlistDestroy: CourseWishlist.destroy,
@@ -107,6 +122,13 @@ beforeEach(() => {
   Lesson.findAll = async () => [];
   Lesson.max = async () => 0;
   Lesson.create = async (data) => ({ id: 1, ...data });
+  Course.update = async () => [1];
+  CourseFeedback.findOrCreate = async () => {
+    throw new Error("unexpected feedback findOrCreate");
+  };
+  CourseFeedback.findAndCountAll = async () => ({ count: 0, rows: [] });
+  CourseFeedback.findAll = async () => [];
+  CourseFeedback.findOne = async () => null;
 });
 
 after(() => {
@@ -124,6 +146,11 @@ after(() => {
   Lesson.findAll = originals.lessonFindAll;
   Lesson.max = originals.lessonMax;
   Lesson.create = originals.lessonCreate;
+  Course.update = originals.courseUpdate;
+  CourseFeedback.findOrCreate = originals.feedbackFindOrCreate;
+  CourseFeedback.findAndCountAll = originals.feedbackFindAndCountAll;
+  CourseFeedback.findAll = originals.feedbackFindAll;
+  CourseFeedback.findOne = originals.feedbackFindOne;
   CourseWishlist.findOrCreate = originals.wishlistFindOrCreate;
   CourseWishlist.destroy = originals.wishlistDestroy;
   CourseWishlist.findAndCountAll = originals.wishlistFindAndCountAll;
@@ -1277,4 +1304,183 @@ test("getCourses defaults unsafe direct queries and getMyCourses respects owners
   assert.equal(myOptions.distinct, true);
   assert.equal(outcome.state.body.courses.length, 1);
   assert.equal(outcome.state.body.pagination.total, 1);
+});
+
+test("CourseFeedback model enforces unique courseId + userId index", () => {
+  const uniqueIndex = CourseFeedback.options.indexes.find(
+    (idx) =>
+      idx.unique === true &&
+      Array.isArray(idx.fields) &&
+      idx.fields.length === 2 &&
+      idx.fields.includes("courseId") &&
+      idx.fields.includes("userId"),
+  );
+  assert.ok(uniqueIndex, "expected unique composite index on (courseId, userId)");
+});
+
+test("feedback validation schemas reject invalid ratings, excessive text, and bad pagination", () => {
+  assert.equal(courseFeedbackParamsSchema.safeParse({ courseId: "12" }).success, true);
+  assert.equal(courseFeedbackParamsSchema.safeParse({ courseId: "0" }).success, false);
+  assert.equal(courseFeedbackParamsSchema.safeParse({ courseId: "abc" }).success, false);
+
+  assert.equal(submitFeedbackSchema.safeParse({ rating: 5, review: " Great! " }).success, true);
+  assert.equal(submitFeedbackSchema.safeParse({ rating: 0 }).success, false);
+  assert.equal(submitFeedbackSchema.safeParse({ rating: 6 }).success, false);
+  assert.equal(submitFeedbackSchema.safeParse({ rating: 3.5 }).success, false);
+  assert.equal(submitFeedbackSchema.safeParse({ rating: "5" }).success, false);
+  assert.equal(
+    submitFeedbackSchema.safeParse({ rating: 4, review: "a".repeat(MAX_REVIEW_LENGTH + 1) })
+      .success,
+    false,
+  );
+
+  assert.equal(getFeedbackQuerySchema.safeParse({ page: "2", limit: "10" }).success, true);
+  assert.equal(getFeedbackQuerySchema.safeParse({ page: "0" }).success, false);
+  assert.equal(getFeedbackQuerySchema.safeParse({ limit: "99" }).success, false);
+});
+
+test("submitFeedback validates input, enforces enrollment, creates and updates one review per user", async () => {
+  let outcome = response();
+  await submitFeedback(
+    {
+      params: { courseId: "7" },
+      body: { rating: 3.5, review: "bad" },
+      user: { id: "u1", purchasedCourses: [{ courseId: 7 }] },
+    },
+    outcome.res,
+  );
+  assert.equal(outcome.state.statusCode, 400);
+
+  outcome = response();
+  await submitFeedback(
+    {
+      params: { courseId: "7" },
+      body: { rating: 5, review: "x".repeat(MAX_REVIEW_LENGTH + 1) },
+      user: { id: "u1", purchasedCourses: [{ courseId: 7 }] },
+    },
+    outcome.res,
+  );
+  assert.equal(outcome.state.statusCode, 400);
+
+  outcome = response();
+  await submitFeedback(
+    {
+      params: { courseId: "7" },
+      body: { rating: 5, review: "Not enrolled" },
+      user: { id: "u1", purchasedCourses: [] },
+    },
+    outcome.res,
+  );
+  assert.equal(outcome.state.statusCode, 403);
+
+  let updatedRecord;
+  const record = {
+    id: 42,
+    rating: 4,
+    review: "Solid",
+    userName: "Learner",
+    userAvatar: null,
+    createdAt: "t1",
+    updatedAt: "t1",
+    async update(fields) {
+      updatedRecord = fields;
+      Object.assign(this, fields);
+      this.updatedAt = "t2";
+    },
+  };
+  CourseFeedback.findOrCreate = async () => [record, false];
+  CourseFeedback.findAll = async () => [{ avgRating: "4.5", totalReviews: "2" }];
+  let courseUpdate;
+  Course.update = async (...args) => {
+    courseUpdate = args;
+    return [1];
+  };
+
+  outcome = response();
+  await submitFeedback(
+    {
+      params: { courseId: "7" },
+      body: { rating: 5, review: "  Updated review  " },
+      user: { id: "u1", name: "Learner", purchasedCourses: [{ courseId: 7 }] },
+    },
+    outcome.res,
+  );
+  assert.equal(outcome.state.statusCode, 200);
+  assert.equal(updatedRecord.review, "Updated review");
+  assert.equal(outcome.state.body.avgRating, "4.5");
+  assert.equal(outcome.state.body.totalReviews, 2);
+  assert.deepEqual(courseUpdate, [{ rating: 4.5 }, { where: { id: 7 } }]);
+});
+
+test("getCourseFeedback returns paginated reviews and aggregate breakdown from persisted reviews", async () => {
+  let listOptions;
+  CourseFeedback.findAndCountAll = async (options) => {
+    listOptions = options;
+    return {
+      count: 12,
+      rows: [
+        {
+          id: 11,
+          rating: 5,
+          review: "Excellent",
+          userName: "Alice",
+          userAvatar: null,
+          createdAt: "t1",
+          updatedAt: "t1",
+        },
+      ],
+    };
+  };
+  let findAllCall = 0;
+  CourseFeedback.findAll = async () => {
+    findAllCall += 1;
+    if (findAllCall === 1) {
+      return [{ avgRating: "4.25", totalReviews: "12" }];
+    }
+    return [
+      { rating: 5, count: "7" },
+      { rating: 4, count: "3" },
+      { rating: 2, count: "2" },
+    ];
+  };
+
+  const { state, res } = response();
+  await getCourseFeedback({ params: { courseId: "7" }, query: { page: "2", limit: "5" } }, res);
+
+  assert.equal(state.statusCode, 200);
+  assert.equal(listOptions.limit, 5);
+  assert.equal(listOptions.offset, 5);
+  assert.equal(state.body.avgRating, "4.3");
+  assert.equal(state.body.totalReviews, 12);
+  assert.deepEqual(state.body.breakdown, { 1: 0, 2: 2, 3: 0, 4: 3, 5: 7 });
+  assert.deepEqual(state.body.pagination, {
+    page: 2,
+    limit: 5,
+    total: 12,
+    totalPages: 3,
+    hasNextPage: true,
+    hasPrevPage: true,
+  });
+  assert.equal(state.body.reviews.length, 1);
+  assert.equal(state.body.reviews[0].userName, "Alice");
+});
+
+test("getMyFeedback and deleteFeedback enforce owner scoping and reject invalid courseId", async () => {
+  let outcome = response();
+  await getMyFeedback({ params: { courseId: "bad" }, user: { id: "u1" } }, outcome.res);
+  assert.equal(outcome.state.statusCode, 400);
+
+  let lookupWhere;
+  CourseFeedback.findOne = async (options) => {
+    lookupWhere = options.where;
+    return null;
+  };
+  outcome = response();
+  await getMyFeedback({ params: { courseId: "7" }, user: { id: "u1" } }, outcome.res);
+  assert.deepEqual(lookupWhere, { courseId: 7, userId: "u1" });
+  assert.deepEqual(outcome.state.body, { exists: false });
+
+  outcome = response();
+  await deleteFeedback({ params: { courseId: "7" }, user: { id: "u1" } }, outcome.res);
+  assert.equal(outcome.state.statusCode, 404);
 });

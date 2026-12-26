@@ -9,17 +9,63 @@ import {
   forwardError,
 } from "../utils/error.js";
 
+import {
+  MAX_REVIEW_LENGTH,
+  DEFAULT_FEEDBACK_PAGE_SIZE,
+  MAX_FEEDBACK_PAGE_SIZE,
+} from "../schemas/courseSchema.js";
+
+const parsePositiveCourseId = (raw) => {
+  const courseId = Number.parseInt(raw, 10);
+  if (!Number.isInteger(courseId) || courseId <= 0 || String(courseId) !== String(raw).trim()) {
+    return null;
+  }
+  return courseId;
+};
+
+const parsePagination = (query = {}) => {
+  const rawPage = Number.parseInt(query.page, 10);
+  const rawLimit = Number.parseInt(query.limit, 10);
+  const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const limit =
+    Number.isInteger(rawLimit) && rawLimit >= 1
+      ? Math.min(rawLimit, MAX_FEEDBACK_PAGE_SIZE)
+      : DEFAULT_FEEDBACK_PAGE_SIZE;
+  return { page, limit, offset: (page - 1) * limit };
+};
+
 /* ===========================
    SUBMIT / UPDATE FEEDBACK
 =========================== */
 export const submitFeedback = async (req, res, next) => {
   try {
-    const courseId = parseInt(req.params.courseId, 10);
+    const courseId = parsePositiveCourseId(req.params.courseId);
+    if (!courseId) {
+      return forwardError(next, res, new BadRequestError("Invalid course ID"));
+    }
+
     const { rating, review } = req.body;
     const userId = req.user.id;
 
-    if (!rating || rating < 1 || rating > 5) {
-      return forwardError(next, res, new BadRequestError("Rating must be between 1 and 5"));
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return forwardError(
+        next,
+        res,
+        new BadRequestError("Rating must be an integer between 1 and 5"),
+      );
+    }
+
+    if (review !== undefined && typeof review !== "string") {
+      return forwardError(next, res, new BadRequestError("Review must be a string"));
+    }
+
+    const trimmedReview = review?.trim() || "";
+    if (trimmedReview.length > MAX_REVIEW_LENGTH) {
+      return forwardError(
+        next,
+        res,
+        new BadRequestError(`Review must be ${MAX_REVIEW_LENGTH} characters or less`),
+      );
     }
 
     // Only enrolled users can leave feedback
@@ -36,7 +82,7 @@ export const submitFeedback = async (req, res, next) => {
         courseId,
         userId,
         rating,
-        review: review?.trim() || "",
+        review: trimmedReview,
         userName: req.user.name || req.user.firstName || "Student",
         userAvatar: req.user.avatar_url || null,
       },
@@ -45,7 +91,7 @@ export const submitFeedback = async (req, res, next) => {
     if (!created) {
       await feedback.update({
         rating,
-        review: review?.trim() || "",
+        review: trimmedReview,
         userName: req.user.name || req.user.firstName || "Student",
         userAvatar: req.user.avatar_url || null,
       });
@@ -101,11 +147,21 @@ export const submitFeedback = async (req, res, next) => {
 =========================== */
 export const getCourseFeedback = async (req, res, next) => {
   try {
-    const courseId = parseInt(req.params.courseId, 10);
+    const courseId = parsePositiveCourseId(req.params.courseId);
+    if (!courseId) {
+      return forwardError(next, res, new BadRequestError("Invalid course ID"));
+    }
 
-    const feedbacks = await CourseFeedback.findAll({
+    const { page, limit, offset } = parsePagination(req.validatedQuery ?? req.query);
+
+    const { count, rows: feedbacks } = await CourseFeedback.findAndCountAll({
       where: { courseId },
-      order: [["createdAt", "DESC"]],
+      order: [
+        ["createdAt", "DESC"],
+        ["id", "DESC"],
+      ],
+      limit,
+      offset,
     });
 
     const result = await CourseFeedback.findAll({
@@ -117,16 +173,38 @@ export const getCourseFeedback = async (req, res, next) => {
       raw: true,
     });
 
+    const breakdownRows = await CourseFeedback.findAll({
+      where: { courseId },
+      attributes: ["rating", [sequelize.fn("COUNT", sequelize.col("id")), "count"]],
+      group: ["rating"],
+      raw: true,
+    });
+
     // Rating breakdown: how many 1–5 star reviews
     const breakdown = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-    feedbacks.forEach((f) => {
-      breakdown[f.rating] = (breakdown[f.rating] || 0) + 1;
+    breakdownRows.forEach((row) => {
+      const star = Number(row.rating);
+      if (star >= 1 && star <= 5) {
+        breakdown[star] = parseInt(row.count || 0, 10);
+      }
     });
+
+    const total = Number.isInteger(count) ? count : parseInt(result[0]?.totalReviews || 0, 10);
+    const totalReviews = parseInt(result[0]?.totalReviews || 0, 10);
+    const totalPages = total > 0 ? Math.ceil(total / limit) : 0;
 
     return res.json({
       avgRating: parseFloat(result[0]?.avgRating || 0).toFixed(1),
-      totalReviews: parseInt(result[0]?.totalReviews || 0, 10),
+      totalReviews,
       breakdown,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1 && totalPages > 0,
+      },
       reviews: feedbacks.map((f) => ({
         id: f.id,
         rating: f.rating,
@@ -158,7 +236,11 @@ export const getCourseFeedback = async (req, res, next) => {
 =========================== */
 export const getMyFeedback = async (req, res, next) => {
   try {
-    const courseId = parseInt(req.params.courseId, 10);
+    const courseId = parsePositiveCourseId(req.params.courseId);
+    if (!courseId) {
+      return forwardError(next, res, new BadRequestError("Invalid course ID"));
+    }
+
     const userId = req.user.id;
 
     const feedback = await CourseFeedback.findOne({ where: { courseId, userId } });
@@ -174,6 +256,7 @@ export const getMyFeedback = async (req, res, next) => {
         rating: feedback.rating,
         review: feedback.review,
         createdAt: feedback.createdAt,
+        updatedAt: feedback.updatedAt,
       },
     });
   } catch (error) {
@@ -197,7 +280,11 @@ export const getMyFeedback = async (req, res, next) => {
 =========================== */
 export const deleteFeedback = async (req, res, next) => {
   try {
-    const courseId = parseInt(req.params.courseId, 10);
+    const courseId = parsePositiveCourseId(req.params.courseId);
+    if (!courseId) {
+      return forwardError(next, res, new BadRequestError("Invalid course ID"));
+    }
+
     const userId = req.user.id;
 
     const feedback = await CourseFeedback.findOne({ where: { courseId, userId } });

@@ -214,6 +214,18 @@ export default function CoursePreview() {
   }, [courseId]);
 
   useEffect(() => {
+    const handleFeedbackUpdated = async (event) => {
+      if (String(event?.detail?.courseId) !== String(courseId)) return;
+      const latest = await getCourseFeedback(courseId).catch(() => null);
+      if (latest) {
+        setFeedbackStats(latest);
+      }
+    };
+    window.addEventListener("courseFeedbackUpdated", handleFeedbackUpdated);
+    return () => window.removeEventListener("courseFeedbackUpdated", handleFeedbackUpdated);
+  }, [courseId]);
+
+  useEffect(() => {
     loadAnnouncements(showArchivedAnnouncements);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, canViewAnnouncements, showArchivedAnnouncements]);
@@ -324,6 +336,7 @@ export default function CoursePreview() {
     }
   };
 
+  // image error handlers: cycle through candidates
   const handleHeroError = () => {
     const candidates = heroCandidatesRef.current || [];
     const nextIndex = heroIndexRef.current + 1;

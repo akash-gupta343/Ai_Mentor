@@ -185,3 +185,29 @@ export const addSubtopicsSchema = z.object({
     )
     .min(1, "At least one subtopic is required"),
 });
+
+export const MAX_REVIEW_LENGTH = 1000;
+export const DEFAULT_FEEDBACK_PAGE_SIZE = 10;
+export const MAX_FEEDBACK_PAGE_SIZE = 50;
+
+export const courseFeedbackParamsSchema = z.object({
+  courseId: z.coerce.number().int().positive("Course ID must be a positive integer"),
+});
+
+export const submitFeedbackSchema = z.object({
+  rating: z
+    .number({ invalid_type_error: "Rating must be an integer between 1 and 5" })
+    .int("Rating must be an integer between 1 and 5")
+    .min(1, "Rating must be between 1 and 5")
+    .max(5, "Rating must be between 1 and 5"),
+  review: z
+    .string({ invalid_type_error: "Review must be a string" })
+    .trim()
+    .max(MAX_REVIEW_LENGTH, `Review must be ${MAX_REVIEW_LENGTH} characters or less`)
+    .optional(),
+});
+
+export const getFeedbackQuerySchema = z.object({
+  page: optionalIntQuery("page", { min: 1, max: 10000 }),
+  limit: optionalIntQuery("limit", { min: 1, max: MAX_FEEDBACK_PAGE_SIZE }),
+});

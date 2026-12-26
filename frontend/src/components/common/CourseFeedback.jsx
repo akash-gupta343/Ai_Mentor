@@ -8,6 +8,13 @@ import { Star, Trash2, Edit3, Send, X, MessageSquare, ChevronDown, ChevronUp } f
 
 /* ── label for each star ── */
 const STAR_LABELS = ["", "Poor", "Fair", "Good", "Very Good", "Excellent"];
+const REVIEWS_PAGE_SIZE = 10;
+
+function isSafeAvatarUrl(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  return trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("/");
+}
 
 /* ────────────────────────────
    Interactive / display stars
@@ -70,7 +77,7 @@ function BreakdownBar({ star, count, total }) {
 /* ────────────────────────────
    Single review card
 ──────────────────────────────*/
-function ReviewCard({ review, isOwn, onEdit, onDelete }) {
+function ReviewCard({ review, isOwn, onEdit, onDelete, deleting }) {
   const initial = (review.userName || "U")[0].toUpperCase();
   const colors = [
     "from-violet-500 to-purple-600",
@@ -99,10 +106,10 @@ function ReviewCard({ review, isOwn, onEdit, onDelete }) {
 
       <div className="flex items-start gap-3">
         {/* Avatar */}
-        {review.userAvatar ? (
+        {isSafeAvatarUrl(review.userAvatar) ? (
           <img
             src={review.userAvatar}
-            alt={review.userName}
+            alt={review.userName || "Student"}
             className="w-9 h-9 rounded-full object-cover shrink-0 border-2 border-white dark:border-slate-700 shadow-sm"
             onError={(e) => {
               e.currentTarget.style.display = "none";
@@ -142,10 +149,12 @@ function ReviewCard({ review, isOwn, onEdit, onDelete }) {
               </button>
               <span className="text-slate-300 dark:text-slate-600">·</span>
               <button
+                type="button"
+                disabled={deleting}
                 onClick={() => onDelete?.()}
-                className="flex items-center gap-1 text-xs text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                className="flex items-center gap-1 text-xs text-slate-400 hover:text-red-500 dark:hover:text-red-400 disabled:opacity-50 transition-colors"
               >
-                <Trash2 className="w-3 h-3" /> Delete
+                <Trash2 className="w-3 h-3" /> {deleting ? "Deleting…" : "Delete"}
               </button>
             </div>
           )}
@@ -170,7 +179,10 @@ export default function CourseFeedback({
   const [data, setData] = useState(null);
   const [myFeedback, setMyFeedback] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [page, setPage] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [expanded, setExpanded] = useState(true);
 
@@ -182,17 +194,28 @@ export default function CourseFeedback({
     Array.isArray(user.purchasedCourses) &&
     user.purchasedCourses.some((c) => Number(c.courseId) === Number(courseId));
 
-  /* ── fetch all reviews ── */
-  const fetchFeedback = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/courses/${courseId}/feedback`);
-      if (res.ok) setData(await res.json());
-    } catch (e) {
-      console.error("fetchFeedback:", e);
-    } finally {
-      setLoading(false);
-    }
-  }, [courseId]);
+  /* ── fetch paginated reviews ── */
+  const fetchFeedback = useCallback(
+    async (targetPage = page) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(
+          `${API_BASE_URL}/api/courses/${courseId}/feedback?page=${targetPage}&limit=${REVIEWS_PAGE_SIZE}`,
+        );
+        if (!res.ok) {
+          throw new Error("Failed to load reviews");
+        }
+        setData(await res.json());
+      } catch (e) {
+        console.error("fetchFeedback:", e);
+        setError("Could not load reviews. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [courseId, page],
+  );
 
   /* ── fetch user's own review ── */
   const fetchMyFeedback = useCallback(async () => {
@@ -250,7 +273,8 @@ export default function CourseFeedback({
       }
       toast.success(json?.message || "Review submitted!");
       setShowForm(false);
-      await Promise.all([fetchFeedback(), fetchMyFeedback()]);
+      setPage(1);
+      await Promise.all([fetchFeedback(1), fetchMyFeedback()]);
       window.dispatchEvent(new CustomEvent("courseFeedbackUpdated", { detail: { courseId } }));
       if (onSubmitSuccess) onSubmitSuccess();
     } catch (err) {
@@ -261,6 +285,8 @@ export default function CourseFeedback({
   };
 
   const handleDelete = async () => {
+    if (deleting) return;
+    setDeleting(true);
     try {
       const res = await fetch(`${API_BASE_URL}/api/courses/${courseId}/feedback`, {
         method: "DELETE",
@@ -281,11 +307,14 @@ export default function CourseFeedback({
       setDraftRating(0);
       setDraftReview("");
       setShowForm(false);
-      await fetchFeedback();
+      setPage(1);
+      await fetchFeedback(1);
       window.dispatchEvent(new CustomEvent("courseFeedbackUpdated", { detail: { courseId } }));
       if (onDeleteSuccess) onDeleteSuccess();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete"));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -293,6 +322,14 @@ export default function CourseFeedback({
   const total = data?.totalReviews || 0;
   const breakdown = data?.breakdown || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   const reviews = data?.reviews || [];
+  const pagination = data?.pagination || {
+    page,
+    limit: REVIEWS_PAGE_SIZE,
+    total,
+    totalPages: total > 0 ? Math.ceil(total / REVIEWS_PAGE_SIZE) : 0,
+    hasNextPage: false,
+    hasPrevPage: page > 1,
+  };
 
   if (formOnly) {
     return (
@@ -550,6 +587,20 @@ export default function CourseFeedback({
                 />
               ))}
             </div>
+          ) : error ? (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-xl border border-red-200 dark:border-red-800/50 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+            >
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => fetchFeedback(page)}
+                className="shrink-0 rounded-lg border border-red-300 dark:border-red-700 px-3 py-1 text-xs font-semibold hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors"
+              >
+                Retry
+              </button>
+            </div>
           ) : reviews.length === 0 ? (
             <div className="text-center py-10">
               <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto mb-3">
@@ -568,8 +619,32 @@ export default function CourseFeedback({
                   isOwn={!!(user && myFeedback && review.id === myFeedback.id)}
                   onEdit={openEdit}
                   onDelete={handleDelete}
+                  deleting={deleting}
                 />
               ))}
+              {pagination.totalPages > 1 && (
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700/60">
+                  <button
+                    type="button"
+                    disabled={!pagination.hasPrevPage}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Page {pagination.page} of {pagination.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!pagination.hasNextPage}
+                    onClick={() => setPage((p) => p + 1)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
