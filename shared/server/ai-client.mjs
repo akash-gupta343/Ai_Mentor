@@ -72,10 +72,20 @@ export async function getAccessToken() {
   }
 }
 
-export async function getAIServiceHeaders(serviceKey = process.env.AI_SERVICE_KEY) {
+export async function getAIServiceHeaders(serviceKey = process.env.AI_SERVICE_KEY, requestId) {
   if (typeof serviceKey !== "string" || !serviceKey.trim()) {
     throw new Error("AI service credential is not configured");
   }
+
   const accessToken = await getAccessToken();
-  return { Authorization: "Bearer " + accessToken, "x-service-key": serviceKey.trim() };
+  const headers = {
+    Authorization: "Bearer " + accessToken,
+    "x-service-key": serviceKey.trim(),
+  };
+
+  if (typeof requestId === "string" && requestId.trim()) {
+    headers["X-Request-Id"] = requestId.trim();
+  }
+
+  return headers;
 }

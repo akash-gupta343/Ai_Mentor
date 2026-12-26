@@ -917,7 +917,7 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Course not found"));
     }
 
-    const aiHeaders = await getAIServiceHeaders().catch(() => null);
+    const aiHeaders = await getAIServiceHeaders(undefined, req.id).catch(() => null);
 
     if (!aiHeaders) {
       logServerError(req, dependencyFailure("AI_SERVICE_AUTH_FAILED"), "generateSyllabus.auth");

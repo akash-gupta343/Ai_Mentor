@@ -14,6 +14,7 @@ const data = {
   aiVideoId: "database-id",
   courseTitle: "Math",
   lessonTitle: "Functions",
+  requestId: "video-request-123",
 };
 const voice = { voice_id: "voice", speech_rate: "+10%", speech_pitch: "-2Hz" };
 
@@ -33,6 +34,7 @@ test("worker forwards voice and internal authentication and persists provider ID
     assert.equal(url, "http://ai.invalid/generate");
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     assert.equal(options.headers["x-service-key"], "fixture-key");
+    assert.equal(options.headers["X-Request-Id"], "video-request-123");
     assert.deepEqual(JSON.parse(options.body), {
       course: "Math",
       topic: "Functions",

@@ -41,7 +41,7 @@ export const askAssistantAI = async ({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(await getAIServiceHeaders(key)),
+        ...(await getAIServiceHeaders(key, requestId)),
       },
       body: JSON.stringify({
         message: safeMessage,
