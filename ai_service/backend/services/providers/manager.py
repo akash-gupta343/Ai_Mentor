@@ -4,8 +4,9 @@ import json
 import logging
 from typing import Any
 from fastapi import HTTPException
+import httpx
+from groq import APITimeoutError
 
-from backend.config import LLM_TIMEOUT_SECONDS
 from backend.schemas.lessons import (
     ExplainCodeRequest,
     Flashcard,
@@ -91,98 +92,51 @@ def generate_syllabus(data: SyllabusRequest) -> dict[str, Any]:
             ) from groq_error
 
 
-def generate_quiz(data: QuizRequest) -> QuizResponse | dict[str, Any]:
+def _is_timeout_error(error: Exception) -> bool:
+    """Return True when an exception represents a provider timeout."""
+    return isinstance(error, (TimeoutError, httpx.TimeoutException, APITimeoutError))
+
+
+def generate_quiz(data: QuizRequest) -> QuizResponse:
     """Generate quiz using Gemini with Groq fallback across up to 2 attempts."""
-    system_instruction = f"""
-    {UNTRUSTED_INPUT_INSTRUCTION}
-
-    Generate a multiple-choice quiz based on the lesson text provided in the
-    JSON data. Respond with ONLY a valid JSON object, without markdown or code
-    fences, using this structure:
-    {{
-      "questions": [
-        {{
-          "question": "Question text",
-          "options": [
-            "Option A",
-            "Option B",
-            "Option C",
-            "Option D"
-          ],
-          "correct_index": 0,
-          "explanation": "Explanation of why the answer is correct."
-        }}
-      ]
-    }}
-
-    Generate exactly 4 questions. Each question must have exactly 4 options,
-    a correct_index from 0 to 3, and a clear explanation.
-    """
-    user_data = {"lesson": data.lesson}
-
     for attempt in range(2):
+        log_event("RUN", "Generating quiz", attempt=f"{attempt + 1}/2")
+        gemini_timed_out = False
         try:
-            log_event("RUN", "Generating quiz", attempt=f"{attempt + 1}/2")
-
-            try:
-                log_event("RUN", "Trying Gemini")
-                response = generate_gemini_content(
-                    system_instruction,
-                    user_data,
-                )
-                text = response.text.strip()
-            except Exception as gemini_error:
-                log_event("WARN", "Gemini quiz generation failed", error=short_error(gemini_error))
-                log_event("RUN", "Trying Groq fallback")
-
-                try:
-                    groq_response = generate_groq_content(
-                        system_instruction,
-                        user_data,
-                        max_tokens=2000,
-                        timeout=LLM_TIMEOUT_SECONDS,
-                    )
-                except Exception as groq_error:
-                    log_event(
-                        "WARN",
-                        "Quiz generation attempt failed",
-                        attempt=attempt + 1,
-                        error=short_error(groq_error),
-                    )
-                    return {"questions": []}
-                text = groq_response.choices[0].message.content.strip()
-
-            if text.startswith("```json"):
-                text = text[7:]
-            elif text.startswith("```"):
-                text = text[3:]
-
-            if text.endswith("```"):
-                text = text[:-3]
-
-            quiz_data = json.loads(text.strip())
-            validated_quiz = QuizResponse.model_validate(quiz_data)
-
-            if len(validated_quiz.questions) != 4:
-                raise ValueError("Quiz must contain exactly 4 questions.")
-
-            for question in validated_quiz.questions:
-                if len(question.options) != 4:
-                    raise ValueError("Each question must contain exactly 4 options.")
-                if not 0 <= question.correct_index < 4:
-                    raise ValueError("correct_index must be between 0 and 3.")
-
+            quiz = gemini_provider.generate_quiz(data)
             log_event("OK", "Quiz generated and validated")
-            return validated_quiz
-
-        except Exception as e:
+            return quiz
+        except Exception as gemini_error:
+            gemini_timed_out = _is_timeout_error(gemini_error)
             log_event(
-                "WARN", "Quiz generation attempt failed", attempt=attempt + 1, error=short_error(e)
+                "WARN",
+                "Gemini quiz generation failed",
+                attempt=attempt + 1,
+                error=short_error(gemini_error),
             )
-            if attempt == 1:
-                return {"questions": []}
 
-    return {"questions": []}
+        log_event("RUN", "Trying Groq fallback")
+        groq_timed_out = False
+        try:
+            quiz = groq_provider.generate_quiz(data)
+            log_event("OK", "Quiz generated and validated")
+            return quiz
+        except Exception as groq_error:
+            groq_timed_out = _is_timeout_error(groq_error)
+            log_event(
+                "WARN",
+                "Quiz generation attempt failed",
+                attempt=attempt + 1,
+                error=short_error(groq_error),
+            )
+
+        if gemini_timed_out and groq_timed_out:
+            break
+
+    raise HTTPException(
+        status_code=503,
+        detail="Failed to generate quiz",
+    )
 
 
 def generate_flashcards(data: FlashcardRequest) -> list[Flashcard]:
