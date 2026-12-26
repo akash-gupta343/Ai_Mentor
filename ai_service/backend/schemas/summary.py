@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -16,8 +18,10 @@ class SummaryRequest(BaseModel):
 
 
 class SummaryResponse(BaseModel):
-    introduction: str = Field(..., min_length=1)
-    key_concepts: list[str] = Field(..., min_length=1)
+    introduction: str = Field(..., min_length=1, max_length=1000)
+    key_concepts: list[Annotated[str, Field(max_length=250)]] = Field(
+        ..., min_length=1, max_length=8
+    )
 
     @field_validator("introduction")
     @classmethod
