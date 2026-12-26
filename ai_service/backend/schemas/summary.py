@@ -16,15 +16,26 @@ class SummaryRequest(BaseModel):
 
 
 class SummaryResponse(BaseModel):
-    introduction: str = Field(..., min_length=1)
-    key_concepts: list[str] = Field(..., min_length=1)
+    introduction: str = Field(..., min_length=1, max_length=1000)
+
+    key_concepts: list[str] = Field(..., min_length=1, max_length=8)
 
     @field_validator("introduction")
     @classmethod
     def intro_not_blank(cls, value: str) -> str:
         value = value.strip()
+
         if not value:
             raise ValueError("introduction must not be blank")
+
+        return value
+
+    @field_validator("key_concepts", mode="before")
+    @classmethod
+    def check_concept_count(cls, value: list[str]) -> list[str]:
+        if isinstance(value, list) and len(value) > 8:
+            raise ValueError("key_concepts cannot contain more than 8 items")
+
         return value
 
     @field_validator("key_concepts")
@@ -35,10 +46,15 @@ class SummaryResponse(BaseModel):
 
         for item in value:
             concept = item.strip()
+
             if not concept:
                 continue
 
+            if len(concept) > 250:
+                raise ValueError("Each key concept must not exceed 250 characters")
+
             normalized = concept.casefold()
+
             if normalized in seen:
                 continue
 
