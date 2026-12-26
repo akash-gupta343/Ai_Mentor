@@ -578,8 +578,8 @@ export default function CoursePreview() {
       const rzp = new window.Razorpay(options);
       rzp.on("payment.failed", function (response) {
         razorpayModalOpen.current = false;
-        console.log(
-          `[Payment] ❌ FAILED | Code: ${response.error.code} | Reason: ${response.error.description} | OrderId: ${response.error.metadata?.order_id}`,
+        console.error(
+          `[Payment] FAILED | Code: ${response.error.code} | Reason: ${response.error.description} | OrderId: ${response.error.metadata?.order_id}`,
         );
         toast.error("Payment failed: " + response.error.description);
         setIsPurchasing(false);
