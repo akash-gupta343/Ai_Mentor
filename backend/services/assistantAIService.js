@@ -15,6 +15,8 @@ export const askAssistantAI = async ({
   requestId,
   courseId,
   userId,
+  stream = false,
+  signal,
 }) => {
   const url = process.env.AI_SERVICE_URL;
   const key = process.env.AI_SERVICE_KEY;
@@ -41,6 +43,7 @@ export const askAssistantAI = async ({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(stream ? { Accept: "text/event-stream" } : {}),
         ...(await getAIServiceHeaders(key)),
       },
       body: JSON.stringify({
@@ -50,7 +53,9 @@ export const askAssistantAI = async ({
         ...(courseId !== undefined ? { courseId } : {}),
         ...(userId !== undefined ? { userId } : {}),
       }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
+        : AbortSignal.timeout(TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -70,6 +75,13 @@ export const askAssistantAI = async ({
         category,
         message: null,
       };
+    }
+
+    if (stream) {
+      if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body) {
+        return { ok: false, category: "malformed_response" };
+      }
+      return { ok: true, stream: response.body };
     }
 
     let data;

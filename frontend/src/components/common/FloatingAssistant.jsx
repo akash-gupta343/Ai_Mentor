@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import axios from "axios";
 import { OPEN_ASSISTANT_EVENT } from "../dashboard/QuickActions";
 import { buildChatHistory } from "../../service/chatHistory.js";
+import { createEventParser } from "../../../../shared/sse.mjs";
 
 const ANCHOR_KEY = "floatingAssistantAnchor";
 const EDGE_GAP = 16;
@@ -149,42 +150,108 @@ const FloatingAssistant = () => {
     setMessages((previous) => [...previous, { sender: "user", text: message }]);
     setInput("");
 
+    let hasBubble = false;
+    const updateBubble = (bubble) => {
+      const replace = hasBubble;
+      hasBubble = true;
+      setMessages((previous) => [...(replace ? previous.slice(0, -1) : previous), bubble]);
+    };
     try {
       const token = localStorage.getItem("token");
-      const { data } = await axios.post(
-        "/api/assistant/chat",
-        { message, history },
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      setMessages((previous) => [
-        ...previous,
-        {
-          sender: "assistant",
-          text: data.error
-            ? t(`assistant.errors.${data.error}`, { defaultValue: t("assistant.errors.generic") })
-            : data.replyKey
-              ? localizeControllerReply(data, t)
-              : typeof data.reply === "string"
-                ? data.reply
-                : JSON.stringify(data.reply),
-          route: data.route || null,
-          lessonId: data.lessonId || null,
-          isError: Boolean(data.error),
-        },
-      ]);
+      let streamed = "";
+      let received = 0;
+      let finalData;
+      let streamError;
+      let parse = createEventParser();
+      const consume = (text) => {
+        if (typeof text !== "string" || text.length <= received) return;
+        const chunk = text.slice(received);
+        received = text.length;
+        try {
+          for (const { name, data } of parse(chunk)) {
+            if (name === "delta" && typeof data.text === "string") {
+              streamed += data.text;
+              updateBubble({ sender: "assistant", text: streamed });
+            } else if (name === "done") {
+              finalData = data;
+            } else if (name === "error") {
+              streamError = data.category || "generic";
+            }
+          }
+        } catch {
+          streamError = "generic";
+        }
+      };
+      const send = () =>
+        axios.post(
+          "/api/assistant/chat",
+          { message, history },
+          {
+            headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+            onDownloadProgress: (progress) => {
+              const target = progress.event?.target;
+              if (
+                target?.responseText &&
+                target.getResponseHeader?.("content-type")?.includes("text/event-stream")
+              ) {
+                consume(target.responseText);
+              }
+            },
+          },
+        );
+      let response;
+      let retried = false;
+      const restart = () => {
+        retried = true;
+        if (hasBubble) {
+          setMessages((previous) => previous.slice(0, -1));
+          hasBubble = false;
+        }
+        streamed = "";
+        received = 0;
+        parse = createEventParser();
+        streamError = undefined;
+        finalData = undefined;
+      };
+      try {
+        response = await send();
+      } catch (error) {
+        // Restart once, discarding any incomplete reply.
+        if (error.code !== "ERR_NETWORK") throw error;
+        restart();
+        response = await send();
+      }
+      if (typeof response.data === "string") consume(response.data);
+      if (streamError === "network" && !retried) {
+        restart();
+        response = await send();
+        if (typeof response.data === "string") consume(response.data);
+      }
+      const data = finalData || (streamError ? { error: streamError } : response.data);
+      if (!data || typeof data === "string") throw new Error("Incomplete stream");
+      updateBubble({
+        sender: "assistant",
+        text: data.error
+          ? t(`assistant.errors.${data.error}`, { defaultValue: t("assistant.errors.generic") })
+          : data.replyKey
+            ? localizeControllerReply(data, t)
+            : typeof data.reply === "string"
+              ? data.reply
+              : JSON.stringify(data.reply),
+        route: data.route || null,
+        lessonId: data.lessonId || null,
+        isError: Boolean(data.error),
+      });
     } catch (error) {
-      setMessages((previous) => [
-        ...previous,
-        {
-          sender: "assistant",
-          text: error?.response?.data?.error
-            ? t(`assistant.errors.${error.response.data.error}`, {
-                defaultValue: t("assistant.errors.generic"),
-              })
-            : t("assistant.errors.generic"),
-          isError: true,
-        },
-      ]);
+      updateBubble({
+        sender: "assistant",
+        text: error?.response?.data?.error
+          ? t(`assistant.errors.${error.response.data.error}`, {
+              defaultValue: t("assistant.errors.generic"),
+            })
+          : t("assistant.errors.generic"),
+        isError: true,
+      });
     } finally {
       requestInFlight.current = false;
       setLoading(false);

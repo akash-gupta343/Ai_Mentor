@@ -12,9 +12,35 @@ import buildLogger from "../utils/logger.js";
 const log = buildLogger("CHAT");
 import { APP_ROUTES } from "../services/routeMap.js";
 import { authorizeCourseAccess } from "../utils/courseAccess.js";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { encodeEvent, readEvents } from "../../shared/sse.mjs";
 
 const localizedReply = (res, key, params = {}, extra = {}) =>
   res.json({ replyKey: `assistant.responses.${key}`, replyParams: params, ...extra });
+
+async function* forwardChatEvents(body) {
+  let finished = false;
+  try {
+    for await (const { name, data } of readEvents(body)) {
+      if (name === "delta" && typeof data.text === "string") {
+        yield encodeEvent("delta", { text: data.text });
+      } else if (name === "done") {
+        finished = true;
+        const route = Object.values(APP_ROUTES).includes(data.route) ? data.route : null;
+        yield encodeEvent("done", { ...data, route });
+        break;
+      } else if (name === "error") {
+        finished = true;
+        yield encodeEvent("error", { category: data.category || "generic" });
+        break;
+      }
+    }
+    if (!finished) yield encodeEvent("error", { category: "network" });
+  } catch {
+    if (!finished) yield encodeEvent("error", { category: "network" });
+  }
+}
 
 export const getChatContext = async (req, res, next) => {
   try {
@@ -224,6 +250,38 @@ export const chatWithAssistant = async (req, res, next) => {
 
     const context = buildUserContext(user, preferences);
 
+    if (req.headers?.accept?.includes("text/event-stream")) {
+      const controller = new AbortController();
+      const abort = () => {
+        if (!res.writableEnded) controller.abort();
+      };
+      res.on("close", abort);
+      try {
+        const result = await askAssistantAI({
+          context,
+          message,
+          history,
+          requestId: req.id,
+          courseId: verifiedCourseId,
+          userId: req.user.id,
+          stream: true,
+          signal: controller.signal,
+        });
+        if (!result.ok) return res.json({ route: null, error: result.category });
+        res.set({
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        });
+        res.flushHeaders();
+        await pipeline(Readable.from(forwardChatEvents(result.stream)), res);
+        return;
+      } finally {
+        controller.abort();
+        res.off("close", abort);
+      }
+    }
+
     const result = await askAssistantAI({
       context,
       message,
@@ -253,7 +311,7 @@ export const chatWithAssistant = async (req, res, next) => {
     );
   } catch (error) {
     log.error({ err: error, requestId: req.id }, "Chat error");
-
+    if (res.headersSent || res.destroyed) return;
     res.status(500).json({
       error: "generic",
     });

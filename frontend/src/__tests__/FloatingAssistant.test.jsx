@@ -139,7 +139,9 @@ describe("FloatingAssistant regression tests", () => {
         message: "Second question",
         history: [{ role: "user", text: "First question" }],
       },
-      { headers: { Authorization: "Bearer test-token" } },
+      expect.objectContaining({
+        headers: { Authorization: "Bearer test-token", Accept: "text/event-stream" },
+      }),
     );
   });
 
@@ -161,6 +163,49 @@ describe("FloatingAssistant regression tests", () => {
       await request.promise;
     });
     expect(await screen.findByText("React is a UI library.")).toBeInTheDocument();
+  });
+
+  it("renders incremental replies and replaces them with the completed response", async () => {
+    const request = deferred();
+    let progress;
+    axios.post.mockImplementation((_url, _body, options) => {
+      progress = options.onDownloadProgress;
+      return request.promise;
+    });
+    const { input, sendButton } = openAssistant();
+    fireEvent.change(input, { target: { value: "Explain loops" } });
+    fireEvent.click(sendButton);
+    const target = {
+      responseText: 'event: delta\ndata: {"text":"A loop"}\n\n',
+      getResponseHeader: () => "text/event-stream",
+    };
+    act(() => progress({ event: { target } }));
+    expect(screen.getByText("A loop")).toBeInTheDocument();
+    await act(async () => {
+      request.resolve({
+        data:
+          target.responseText + 'event: done\ndata: {"reply":"A loop repeats.","route":null}\n\n',
+      });
+      await request.promise;
+    });
+    expect(await screen.findByText("A loop repeats.")).toBeInTheDocument();
+    expect(screen.queryByText("A loop")).not.toBeInTheDocument();
+  });
+
+  it("restarts an interrupted reply once and discards the partial text", async () => {
+    axios.post
+      .mockResolvedValueOnce({
+        data: 'event: delta\ndata: {"text":"Partial"}\n\nevent: error\ndata: {"category":"network"}\n\n',
+      })
+      .mockResolvedValueOnce({
+        data: 'event: delta\ndata: {"text":"Complete"}\n\nevent: done\ndata: {"reply":"Complete reply"}\n\n',
+      });
+    const { input, sendButton } = openAssistant();
+    fireEvent.change(input, { target: { value: "Explain loops" } });
+    fireEvent.click(sendButton);
+    expect(await screen.findByText("Complete reply")).toBeInTheDocument();
+    expect(screen.queryByText("Partial")).not.toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledTimes(2);
   });
 
   it("prevents duplicate Send clicks", async () => {
@@ -285,7 +330,9 @@ describe("FloatingAssistant regression tests", () => {
           { role: "user", text: "Second question" },
         ],
       },
-      { headers: { Authorization: "Bearer test-token" } },
+      expect.objectContaining({
+        headers: { Authorization: "Bearer test-token", Accept: "text/event-stream" },
+      }),
     );
   });
 

@@ -100,6 +100,39 @@ def extract_json(text: str) -> Any:
     raise json.JSONDecodeError("No valid JSON found in response", cleaned, 0)
 
 
+def syllabus_prompt(data: SyllabusRequest):
+    system_instruction = dedent(f"""
+        {UNTRUSTED_INPUT_INSTRUCTION}
+
+        Create a highly structured course syllabus for the course title and category
+        provided in the JSON data. Respond with ONLY a valid JSON object, without
+        markdown or code fences, using this structure:
+        {{
+          "modules": [
+            {{
+              "title": "Module 1: Introduction",
+              "lessons": [
+                {{
+                  "title": "Lesson 1: Basics",
+                  "duration": "5 mins",
+                  "type": "video"
+                }}
+              ]
+            }}
+          ]
+        }}
+
+        Create exactly 3 modules, each with exactly 2 lessons. All lesson types
+        must be "video".
+        """).strip()
+    user_data = {
+        "course_title": data.course_title,
+        "category": data.category or "General Education",
+    }
+
+    return system_instruction, user_data
+
+
 class BaseAIProvider(ABC):
     """Abstract base class for AI model providers.
 
@@ -202,35 +235,7 @@ class BaseAIProvider(ABC):
 
     def generate_syllabus(self, data: SyllabusRequest) -> dict[str, Any]:
         """Generate structured course syllabus."""
-        system_instruction = dedent(f"""
-            {UNTRUSTED_INPUT_INSTRUCTION}
-
-            Create a highly structured course syllabus for the course title and category
-            provided in the JSON data. Respond with ONLY a valid JSON object, without
-            markdown or code fences, using this structure:
-            {{
-              "modules": [
-                {{
-                  "title": "Module 1: Introduction",
-                  "lessons": [
-                    {{
-                      "title": "Lesson 1: Basics",
-                      "duration": "5 mins",
-                      "type": "video"
-                    }}
-                  ]
-                }}
-              ]
-            }}
-
-            Create exactly 3 modules, each with exactly 2 lessons. All lesson types
-            must be "video".
-            """).strip()
-        user_data = {
-            "course_title": data.course_title,
-            "category": data.category or "General Education",
-        }
-
+        system_instruction, user_data = syllabus_prompt(data)
         log_event("RUN", f"Generating syllabus with {self.provider_name}")
         syllabus_data = self._complete_json(
             system_instruction,
